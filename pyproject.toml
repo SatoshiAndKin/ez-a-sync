@@ -17,3 +17,6 @@ show_error_context = true
 install_types = true
 non_interactive = true
 enable_incomplete_feature = ["Unpack"]
+
+[tool.pytest.ini_options]
+addopts = "-x"
