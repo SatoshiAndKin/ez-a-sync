@@ -87,7 +87,7 @@ class _SmartFutureMixin(Generic[_T]):
     _key: _Key
     _waiters: WeakSet[SmartTask[_T]]
 
-class SmartFuture(_SmartFutureMixin[_T], Future):
+class SmartFuture(_SmartFutureMixin[_T], Future[_T]):
     """
     A smart future that tracks waiters and integrates with a smart processing queue.
 
@@ -107,7 +107,14 @@ class SmartFuture(_SmartFutureMixin[_T], Future):
         - :class:`asyncio.Future`
     """
 
-    def __await__(self) -> Generator[Any, None, T]:
+    def __init__(
+        self,
+        *,
+        queue: SmartProcessingQueue[Any, ..., _T] | None = None,
+        key: _Key | None = None,
+        loop: AbstractEventLoop | None = None,
+    ) -> None: ...
+    def __await__(self) -> Generator[Any, None, _T]:
         """
         Await the SmartFuture, handling waiters and logging.
 
@@ -169,7 +176,7 @@ class SmartTask(_SmartFutureMixin[_T], Task):
         - :class:`asyncio.Task`
     """
 
-    def __await__(self) -> Generator[Any, None, T]:
+    def __await__(self) -> Generator[Any, None, _T]:
         """
         Await the SmartTask, handling waiters and logging.
 

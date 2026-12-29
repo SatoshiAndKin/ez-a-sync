@@ -9,13 +9,22 @@ The main components include:
 """
 
 from asyncio import FIRST_COMPLETED, CancelledError, Future, Task, wait
-from collections.abc import (AsyncIterable, AsyncIterator, Awaitable, Callable, Coroutine,
-                             Generator, Iterable, Iterator)
-from functools import wraps
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Generator,
+    Iterable,
+    Iterator,
+    Sized,
+)
+from functools import update_wrapper
 from inspect import getfullargspec, isawaitable
 from itertools import filterfalse
 from logging import getLogger
-from typing import Any, Concatenate, DefaultDict, Generic, Literal, Union, overload
+from typing import Any, Concatenate, DefaultDict, Generic, Literal, Union, cast, overload
 from weakref import WeakKeyDictionary, proxy
 
 from a_sync import exceptions
@@ -23,11 +32,15 @@ from a_sync._typing import AnyFn, AnyIterableOrAwaitableIterable, I, K, P, T, V
 from a_sync.a_sync._kwargs import _get_flag_name
 from a_sync.a_sync.base import ASyncGenericBase
 from a_sync.a_sync.function import ASyncFunction
-from a_sync.a_sync.method import (ASyncBoundMethod, ASyncMethodDescriptor,
-                                  ASyncMethodDescriptorSyncDefault)
+from a_sync.a_sync.method import (
+    ASyncBoundMethod,
+    ASyncMethodDescriptor,
+    ASyncMethodDescriptorSyncDefault,
+)
 from a_sync.a_sync.property import _ASyncPropertyDescriptorBase
-from a_sync.asyncio import as_completed, create_task, gather
-from a_sync.asyncio.gather import Excluder
+from a_sync.asyncio.as_completed import as_completed
+from a_sync.asyncio.create_task import create_task
+from a_sync.asyncio.gather import Excluder, gather
 from a_sync.asyncio.sleep import sleep0 as yield_to_loop
 from a_sync.debugging import stuck_coro_debugger
 from a_sync.functools import cached_property_unsafe
@@ -46,7 +59,7 @@ MappingFn = Callable[Concatenate[K, P], Awaitable[V]]
 _args: WeakKeyDictionary[Any, list[str]] = WeakKeyDictionary()
 
 
-class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
+class TaskMapping(DefaultDict[K, Future[V]], AsyncIterable[tuple[K, V]]):
     """
     A mapping of keys to asynchronous tasks with additional functionality.
 
@@ -83,16 +96,13 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     _destroyed: bool = False
     "Boolean indicating whether his mapping has been consumed and is no longer usable for aggregations."
 
-    _init_loader: Task[None] | None = None
-    "An asyncio Task used to preload values from the iterables."
-
-    _init_loader_next: Callable[[], Coroutine[Any, Any, tuple[tuple[K, Task[V]]]]] | None = None
+    _init_loader_next: Callable[[], Coroutine[Any, Any, list[tuple[K, Future[V]]]]] | None = None
     "A coro function that blocks until the _init_loader starts a new task(s), and then returns a `tuple[tuple[K, Task[V]]]` with all of the new tasks and the keys that started them."
 
     _name: str | None = None
     "Optional name for tasks created by this mapping."
 
-    _next: Event = None
+    _next: Event
     "An asyncio Event that indicates the next result is ready"
 
     _wrapped_func_kwargs: dict[str, Any] = {}
@@ -109,11 +119,11 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     # NOTE: maybe since we use so many classvars here we are better off getting rid of slots
     def __init__(
         self,
-        wrapped_func: MappingFn[K, P, V] = None,
+        wrapped_func: MappingFn[K, P, V] | None = None,
         *iterables: AnyIterableOrAwaitableIterable[K],
         name: str = "",
         concurrency: int | None = None,
-        **wrapped_func_kwargs: P.kwargs,
+        **wrapped_func_kwargs: Any,
     ) -> None:
         """
         Initialize a TaskMapping instance.
@@ -142,8 +152,8 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
         if iterables:
             self.__iterables__ = iterables
 
-        wrapped_func = _unwrap(wrapped_func)
-        self._wrapped_func = wrapped_func
+        wrapped_func = _unwrap(cast(MappingFn[K, P, V], wrapped_func))
+        self._wrapped_func: Callable[..., Awaitable[V]] = wrapped_func
         "The function used to create tasks for each key."
 
         if isinstance(wrapped_func, ASyncMethodDescriptor) and not _get_flag_name(
@@ -163,9 +173,8 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             set_next = self._next.set
             clear_next = self._next.clear
 
-            @wraps(wrapped_func)
             async def _wrapped_set_next(
-                *args: P.args, __a_sync_recursion: int = 0, **kwargs: P.kwargs
+                *args: Any, __a_sync_recursion: int = 0, **kwargs: Any
             ) -> V:
                 try:
                     return await wrapped_func(*args, **kwargs)
@@ -177,7 +186,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
                         args is None
                         or __a_sync_recursion > 2
                         or not (
-                            str(e).startswith(wrapped_func.__name__)
+                            str(e).startswith(cast(Any, wrapped_func).__name__)
                             and "got multiple values for argument" in str(e)
                         )
                     ):
@@ -213,6 +222,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
                     set_next()
                     clear_next()
 
+            update_wrapper(cast(Callable[..., Awaitable[V]], _wrapped_set_next), wrapped_func)
             self._wrapped_func = _wrapped_set_next
             init_loader_queue: Queue[tuple[K, "Future[V]"]] = Queue()
             self.__init_loader_coro = exhaust_iterator(
@@ -229,13 +239,13 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     def __repr__(self) -> str:
         return f"<{type(self).__name__} for {self._wrapped_func} kwargs={self._wrapped_func_kwargs} tasks={len(self)} at {hex(id(self))}>"
 
-    def __hash__(self) -> int:
+    def __hash__(self) -> int:  # type: ignore[override]  # A mapping is keyed by its identity.
         return id(self)
 
     def __setitem__(self, item: Any, value: Any) -> None:
         raise NotImplementedError("You cannot manually set items in a TaskMapping")
 
-    def __getitem__(self, item: K) -> Task[V]:
+    def __getitem__(self, item: K) -> Future[V]:
         try:
             return dict.__getitem__(self, item)
         except KeyError:
@@ -278,14 +288,14 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
                 # loader is already done by this point, but we need to check for exceptions
                 await self._init_loader
             # if there are any tasks that still need to complete, we need to await them and yield them
-            if unyielded := {key: self[key] for key in self if key not in yielded}:
+            if pending_tasks := {key: self[key] for key in self if key not in yielded}:
                 if pop:
                     self_pop = self.pop
-                    async for key, value in as_completed(unyielded, aiter=True):
+                    async for key, value in as_completed(pending_tasks, aiter=True):
                         self_pop(key)
                         yield key, value
                 else:
-                    async for key, value in as_completed(unyielded, aiter=True):
+                    async for key, value in as_completed(pending_tasks, aiter=True):
                         yield key, value
         finally:
             await self._if_pop_clear(pop)
@@ -296,14 +306,14 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             task_or_fut.cancel()
         dict.__delitem__(self, item)
 
-    def keys(self, pop: bool = False) -> "TaskMappingKeys[K, V]":
+    def keys(self, pop: bool = False) -> "TaskMappingKeys[K, V]":  # type: ignore[override]  # The view also supports asynchronous iteration.
         return TaskMappingKeys(dict.keys(self), self, pop=pop)
 
-    def values(self, pop: bool = False) -> "TaskMappingValues[K, V]":
-        return TaskMappingValues(dict.values(self), self, pop=pop)
+    def values(self, pop: bool = False) -> "TaskMappingValues[K, V]":  # type: ignore[override]  # The view also supports asynchronous iteration.
+        return TaskMappingValues(cast(Iterable[V], dict.values(self)), self, pop=pop)
 
-    def items(self, pop: bool = False) -> "TaskMappingValues[K, V]":
-        return TaskMappingItems(dict.items(self), self, pop=pop)
+    def items(self, pop: bool = False) -> "TaskMappingItems[K, V]":  # type: ignore[override]  # The view also supports asynchronous iteration.
+        return TaskMappingItems(cast(Iterable[tuple[K, V]], dict.items(self)), self, pop=pop)
 
     async def close(self) -> None:
         await self._if_pop_clear(True)
@@ -314,7 +324,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
         *iterables: AnyIterableOrAwaitableIterable[K],
         pop: bool = True,
         yields: Literal["keys", "both"] = "both",
-    ) -> AsyncIterator[tuple[K, V]]:
+    ) -> AsyncIterator[K | tuple[K, V]]:
         # sourcery skip: hoist-similar-statement-from-if
         """
         Asynchronously map iterables to tasks and yield their results.
@@ -350,7 +360,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             if iterables:
                 self._raise_if_not_empty()
 
-                def callback(t: Task):
+                def callback(t: Future[V]):
                     self._next.set()
 
                 try:
@@ -421,7 +431,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
         max = None
         try:
             async for key, result in self.__aiter__(pop=pop):
-                if max is None or result > max:
+                if max is None or cast(Any, result) > max:
                     max = result
         except _EmptySequenceError:
             raise exceptions.EmptySequenceError("max() arg is an empty sequence") from None
@@ -436,7 +446,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
         min = None
         try:
             async for key, result in self.__aiter__(pop=pop):
-                if min is None or result < min:
+                if min is None or cast(Any, result) < min:
                     min = result
         except _EmptySequenceError:
             raise exceptions.EmptySequenceError("min() arg is an empty sequence") from None
@@ -447,12 +457,12 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     @ASyncMethodDescriptorSyncDefault
     async def sum(self, pop: bool = False) -> V:
         """Return the sum of the results from the tasks in the mapping."""
-        retval = 0
+        retval: Any = 0
         try:
             async for key, result in self.__aiter__(pop=pop):
                 retval += result
         except _EmptySequenceError:
-            return 0
+            return cast(V, 0)
         return retval
 
     @ASyncIterator.wrap
@@ -475,7 +485,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             async for key, result in task_map.yield_completed():
                 print(f"Completed {key}: {result}")
         """
-        task: Task
+        task: Future[V]
         if pop:
             self_pop = self.pop
             for k in tuple(k for k, task in dict.items(self) if task.done()):
@@ -488,8 +498,9 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     @ASyncMethodDescriptorSyncDefault
     async def gather(
         self,
+        /,
         return_exceptions: bool = False,
-        exclude_if: Excluder[V] = None,
+        exclude_if: Excluder[V] | None = None,
         tqdm: bool = False,
         **tqdm_kwargs: Any,
     ) -> dict[K, V]:
@@ -505,8 +516,8 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             **tqdm_kwargs,
         )
 
-    @overload
-    def pop(self, item: K, *, cancel: bool = False) -> Task[V] | Future[V]:
+    @overload  # type: ignore[override]  # The mapping accepts a cancellation flag.
+    def pop(self, item: K, /, *, cancel: bool = False) -> Future[V]:
         """Pop a task from the TaskMapping.
 
         Args:
@@ -515,7 +526,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
         """
 
     @overload
-    def pop(self, item: K, default: K, *, cancel: bool = False) -> Task[V] | Future[V]:
+    def pop(self, item: K, default: T, /, *, cancel: bool = False) -> Future[V] | T:
         """Pop a task from the TaskMapping.
 
         Args:
@@ -524,7 +535,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             cancel: Whether to cancel the task when popping it.
         """
 
-    def pop(self, *args: K, cancel: bool = False) -> Task[V] | Future[V]:
+    def pop(self, *args: Any, cancel: bool = False) -> Any:
         """Pop a task from the TaskMapping.
 
         Args:
@@ -554,7 +565,8 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
             return None
 
         logger.debug("starting %s init loader", self)
-        if len(iterables := self.__iterables__) == 1:
+        iterables = cast(tuple[Iterable[Any], ...], self.__iterables__)
+        if len(iterables) == 1:
             iterables_repr = repr_trunc(iterables[0])
         else:
             iterables_repr = f"({', '.join(map(repr_trunc, iterables))})"
@@ -570,8 +582,9 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
 
     @cached_property_unsafe
     def _queue(self) -> ProcessingQueue:
+        assert self.concurrency is not None
         fn = lambda arg: self._wrapped_func(arg, **self._wrapped_func_kwargs)
-        return ProcessingQueue(fn, self.concurrency, name=self._name)
+        return ProcessingQueue(fn, self.concurrency, name=self._name or "")
 
     def _raise_if_empty(self, msg: str = "") -> None:
         if not self:
@@ -584,7 +597,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     @ASyncGeneratorFunction
     async def _tasks_for_iterables(
         self, *iterables: AnyIterableOrAwaitableIterable[K]
-    ) -> AsyncIterator[tuple[K, Task[V]]]:
+    ) -> AsyncIterator[tuple[K, Future[V]]]:
         """Ensure tasks are running for each key in the provided iterables."""
         # if we have any regular containers we can yield their contents right away
         containers = tuple(
@@ -609,7 +622,7 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
     @stuck_coro_debugger
     async def _start_tasks_for_iterables(
         self, *iterables: AnyIterableOrAwaitableIterable[K]
-    ) -> AsyncIterator[tuple[K, Task[V]]]:
+    ) -> AsyncIterator[tuple[K, Future[V]]]:
         """Start new tasks for each key in the provided iterables."""
         # if we have any regular containers we can yield their contents right away
         containers = tuple(
@@ -649,16 +662,18 @@ class TaskMapping(DefaultDict[K, Task[V]], AsyncIterable[tuple[K, V]]):
 
     @stuck_coro_debugger
     async def _wait_for_next_key(self) -> None:
+        loader = self._init_loader
+        assert loader is not None and self._init_loader_next is not None
         get_next = create_task(
             self._init_loader_next(), name=self._name or str(self), log_destroy_pending=False
         )
         # NOTE if `_init_loader` has an exception it will return first, otherwise `_init_loader_next` will return always
-        done, pending = await wait((get_next, self._init_loader), return_when=FIRST_COMPLETED)
+        done, pending = await wait((get_next, loader), return_when=FIRST_COMPLETED)
         task: Task
         for task in done:
             # check for exceptions
             task.result()
-        if self._init_loader.done() and not get_next.done():
+        if loader.done() and not get_next.done():
             get_next.cancel()
             try:
                 await get_next
@@ -754,7 +769,7 @@ __unwrapped: WeakKeyDictionary[Any, Any] = WeakKeyDictionary()
 
 def _unwrap(
     wrapped_func: Union[
-        AnyFn[P, T], "ASyncMethodDescriptor[P, T]", _ASyncPropertyDescriptorBase[I, T]
+        AnyFn[P, T], "ASyncMethodDescriptor[I, P, T]", _ASyncPropertyDescriptorBase[I, T]
     ],
 ) -> Callable[P, Awaitable[T]]:
     if unwrapped := __unwrapped.get(wrapped_func):
@@ -772,7 +787,7 @@ def _unwrap(
     else:
         unwrapped = wrapped_func
     __unwrapped[wrapped_func] = unwrapped
-    return unwrapped
+    return cast(Callable[P, Awaitable[T]], unwrapped)
 
 
 _get_key: Callable[[tuple[K, V]], K] = lambda k_and_v: k_and_v[0]
@@ -784,7 +799,9 @@ class _TaskMappingView(ASyncGenericBase, Iterable[T], Generic[T, K, V]):
     Base class for TaskMapping views that provides common functionality.
     """
 
-    _get_from_item: Callable[[tuple[K, V]], T]
+    def _get_from_item(self, item: tuple[K, V]) -> T:
+        raise NotImplementedError
+
     _pop: bool = False
 
     __slots__ = "__view__", "__mapping__"
@@ -805,19 +822,22 @@ class _TaskMappingView(ASyncGenericBase, Iterable[T], Generic[T, K, V]):
         return self.__await().__await__()
 
     def __len__(self) -> int:
-        return len(self.__view__)
+        return len(cast(Sized, self.__view__))
 
-    async def aiterbykeys(self, reverse: bool = False) -> ASyncIterator[T]:
+    async def aiterbykeys(self, reverse: bool = False) -> AsyncIterator[T]:
         async for tup in ASyncSorter(
             self.__mapping__.items(pop=self._pop), key=_get_key, reverse=reverse
         ):
             yield self._get_from_item(tup)
 
-    async def aiterbyvalues(self, reverse: bool = False) -> ASyncIterator[T]:
+    async def aiterbyvalues(self, reverse: bool = False) -> AsyncIterator[T]:
         async for tup in ASyncSorter(
             self.__mapping__.items(pop=self._pop), key=_get_value, reverse=reverse
         ):
             yield self._get_from_item(tup)
+
+    def __aiter__(self) -> AsyncIterator[T]:
+        raise NotImplementedError
 
     async def __await(self) -> list[T]:
         return [result async for result in self]
@@ -828,7 +848,8 @@ class TaskMappingKeys(_TaskMappingView[K, K, V], Generic[K, V]):
     Asynchronous view to iterate over the keys of a TaskMapping.
     """
 
-    _get_from_item = lambda self, item: _get_key(item)
+    def _get_from_item(self, item: tuple[K, V]) -> K:
+        return _get_key(item)
 
     async def __aiter__(self) -> AsyncIterator[K]:
         # strongref
@@ -871,7 +892,9 @@ class TaskMappingKeys(_TaskMappingView[K, K, V], Generic[K, V]):
         # sourcery skip: hoist-loop-from-if
         # strongref
         mapping = self.__mapping__
-        done = mapping._init_loader.done
+        loader = mapping._init_loader
+        assert loader is not None
+        done = loader.done
         wait_for_next_key = mapping._wait_for_next_key
 
         if self._pop:
@@ -887,7 +910,7 @@ class TaskMappingKeys(_TaskMappingView[K, K, V], Generic[K, V]):
                 for key in tuple(filterfalse(yielded.__contains__, mapping)):
                     yield key
         # check for any exceptions
-        await mapping._init_loader
+        await loader
 
 
 class TaskMappingItems(_TaskMappingView[tuple[K, V], K, V], Generic[K, V]):
@@ -895,7 +918,8 @@ class TaskMappingItems(_TaskMappingView[tuple[K, V], K, V], Generic[K, V]):
     Asynchronous view to iterate over the items (key-value pairs) of a TaskMapping.
     """
 
-    _get_from_item = lambda self, item: item
+    def _get_from_item(self, item: tuple[K, V]) -> tuple[K, V]:
+        return item
 
     async def __aiter__(self) -> AsyncIterator[tuple[K, V]]:
         # strongref
@@ -915,7 +939,8 @@ class TaskMappingValues(_TaskMappingView[V, K, V], Generic[K, V]):
     Asynchronous view to iterate over the values of a TaskMapping.
     """
 
-    _get_from_item = lambda self, item: _get_value(item)
+    def _get_from_item(self, item: tuple[K, V]) -> V:
+        return _get_value(item)
 
     async def __aiter__(self) -> AsyncIterator[V]:
         # strongref
