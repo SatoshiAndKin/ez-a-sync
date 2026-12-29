@@ -2,9 +2,9 @@
 .PHONY: docs
 
 docs:
-	rm -r ./docs/source -f
-	rm -r ./docs/_templates -f
-	rm -r ./docs/_build -f
+	rm -rf ./docs/source
+	rm -rf ./docs/_templates
+	rm -rf ./docs/_build
 	sphinx-apidoc --private -o ./docs/source ./a_sync
 
 cython:

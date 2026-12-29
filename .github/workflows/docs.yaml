@@ -1,31 +1,49 @@
 name: Deploy Documentation
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/docs.yaml"
+      - "docs/**"
+      - "a_sync/**"
+      - "Makefile"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - "setup.py"
   push:
     branches:
       - master
+    paths:
+      - ".github/workflows/docs.yaml"
+      - "docs/**"
+      - "a_sync/**"
+      - "Makefile"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - "setup.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
-  contents: write
-  id-token: write
-  pages: write
+  contents: read
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install ez-a-sync and docs dependencies
         run: pip install . sphinx sphinx-rtd-theme
@@ -35,7 +53,29 @@ jobs:
 
       - name: Build documentation
         run: cd docs && make html
-        continue-on-error: true
+
+      - name: Stage documentation
+        if: github.event_name == 'push' && github.event.repository.has_pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentation
+          path: docs/_build/html
+          include-hidden-files: true
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      pages: write
+    steps:
+      - name: Download documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: documentation
+          path: docs/_build/html
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
