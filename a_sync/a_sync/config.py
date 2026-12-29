@@ -47,6 +47,7 @@ import functools
 import os
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures._base import Executor
+from typing import cast
 
 from a_sync._typing import CacheType, DefaultMode, ModifierKwargs
 
@@ -66,26 +67,27 @@ EXECUTOR_VALUE = int(os.environ.get("A_SYNC_EXECUTOR_VALUE", 8))
 def get_default_executor() -> Executor:
     """Get the default executor based on the EXECUTOR_TYPE environment variable.
 
-    Returns:
-        An instance of either :class:`~concurrent.futures.ProcessPoolExecutor`
-        or :class:`~concurrent.futures.ThreadPoolExecutor`.
+        Returns:
+            An instance of either :class:`~concurrent.futures.ProcessPoolExecutor`
+            or :class:`~concurrent.futures.ThreadPoolExecutor`.
 
-    Raises:
-        ValueError: If an invalid EXECUTOR_TYPE is specified. Valid values are
-        strings that start with 'p' for :class:`~concurrent.futures.ProcessPoolExecutor`
-        or 't' for :class:`~concurrent.futures.ThreadPoolExecutor`.
+        Raises:
+            ValueError: If an invalid EXECUTOR_TYPE is specified. Valid values are
+            strings that start with 'p' for :class:`~concurrent.futures.ProcessPoolExecutor`
+            or 't' for :class:`~concurrent.futures.ThreadPoolExecutor`.
 
-    Examples:
-        >>> import os
-        >>> os.environ["A_SYNC_EXECUTOR_TYPE"] = "threads"
-        >>> executor = get_default_executor()
-        >>> isinstance(executor, ThreadPoolExecutor)
-        True
+        Examples:
+            >>> import os
+    from typing import cast
+            >>> os.environ["A_SYNC_EXECUTOR_TYPE"] = "threads"
+            >>> executor = get_default_executor()
+            >>> isinstance(executor, ThreadPoolExecutor)
+            True
 
-        >>> os.environ["A_SYNC_EXECUTOR_TYPE"] = "processes"
-        >>> executor = get_default_executor()
-        >>> isinstance(executor, ProcessPoolExecutor)
-        True
+            >>> os.environ["A_SYNC_EXECUTOR_TYPE"] = "processes"
+            >>> executor = get_default_executor()
+            >>> isinstance(executor, ProcessPoolExecutor)
+            True
     """
     if EXECUTOR_TYPE.lower().startswith("p"):  # p, P, proc, Processes, etc
         return ProcessPoolExecutor(EXECUTOR_VALUE)
@@ -117,7 +119,7 @@ DEFAULT_MODE: DefaultMode = os.environ.get("A_SYNC_DEFAULT_MODE")  # type: ignor
 """Sets the default mode for a_sync functions if not specified."""
 
 CACHE_TYPE: CacheType = (
-    typ
+    cast(CacheType, typ)
     if (typ := os.environ.get("A_SYNC_CACHE_TYPE", "").lower())
     else null_modifiers["cache_type"]
 )

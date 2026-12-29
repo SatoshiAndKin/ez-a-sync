@@ -2,7 +2,7 @@
 # mypy: disable-error-code=misc
 
 from asyncio import iscoroutinefunction
-from typing import Literal, TypedDict, overload
+from typing import Literal, TypedDict, cast, overload
 
 from async_lru import alru_cache
 from typing_extensions import Unpack
@@ -165,5 +165,5 @@ def apply_async_memory_cache(
     if maxsize == -1:
         maxsize = None
 
-    cache_decorator = alru_cache(maxsize=maxsize, ttl=ttl, typed=typed)
+    cache_decorator = cast(AsyncDecorator[P, T], alru_cache(maxsize=maxsize, ttl=ttl, typed=typed))
     return cache_decorator if coro_fn is None else cache_decorator(coro_fn)

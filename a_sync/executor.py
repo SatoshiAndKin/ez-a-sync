@@ -23,7 +23,7 @@ import signal
 import threading
 import weakref
 from asyncio import sleep
-from asyncio.futures import _convert_future_exc
+from asyncio.futures import _convert_future_exc  # type: ignore[attr-defined]
 from collections.abc import Callable
 from concurrent.futures import _base, thread
 from typing import Any, Literal, overload
@@ -137,8 +137,8 @@ class _AsyncExecutorMixin(concurrent.futures.Executor, _DebugDaemonMixin):
         """
         return fn(*args, **kwargs) if self.sync_mode else await self.submit(fn, *args, **kwargs)
 
-    @overload
-    def submit(self, fn: Callable[P, T], *args: P.args, fire_and_forget: Literal[True], **kwargs: P.kwargs) -> None:  # type: ignore [override]
+    @overload  # type: ignore[override]  # Unlike concurrent.futures, this executor returns an asyncio future.
+    def submit(self, fn: Callable[..., T], *args: Any, fire_and_forget: Literal[True], **kwargs: Any) -> None:  # type: ignore[overload-overlap]
         """
         Submits a job to the executor without expecting a result back. The executor will execute the task silently.
 
@@ -174,7 +174,10 @@ class _AsyncExecutorMixin(concurrent.futures.Executor, _DebugDaemonMixin):
             - :meth:`run` for running functions with the executor.
         """
 
-    def submit(self, fn: Callable[P, T], *args: P.args, fire_and_forget: bool = False, **kwargs: P.kwargs) -> asyncio.Future[T] | None:  # type: ignore [override]
+    # ParamSpec cannot express the extra keyword-only fire_and_forget flag.
+    def submit(  # type: ignore[misc]
+        self, fn: Callable[..., T], *args: Any, fire_and_forget: bool = False, **kwargs: Any
+    ) -> asyncio.Future[T] | None:
         # sourcery skip: simplify-boolean-comparison
         """
         Submits a job to the executor and returns an :class:`asyncio.Future` that can be awaited for the result without blocking.

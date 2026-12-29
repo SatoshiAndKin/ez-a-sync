@@ -1,9 +1,16 @@
 import weakref
-from collections.abc import (AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Coroutine,
-                             Generator)
-from typing import Any, Generic, Iterable, Iterator, TypeVar, final
+from abc import ABCMeta
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Generator,
+)
+from typing import Any, Generic, Iterable, Iterator, TypeVar, final, overload
 
-from typing_extensions import ParamSpec, Self
+from typing_extensions import Concatenate, ParamSpec, Self
 
 from a_sync._typing import AnyFn, AnyIterable, SyncFn
 
@@ -18,12 +25,13 @@ __all__ = [
 T = TypeVar("T")
 V = TypeVar("V")
 P = ParamSpec("P")
+Q = ParamSpec("Q")
 
 SortKey = SyncFn[[T], bool]
 ViewFn = AnyFn[[T], bool]
 AsyncGenFunc = Callable[P, AsyncGenerator[T, None] | AsyncIterator[T]]
 
-class _AwaitableAsyncIterableMixin(AsyncIterable[T]):
+class _AwaitableAsyncIterableMixin(AsyncIterable[T], metaclass=ABCMeta):
     """
     A mixin class defining logic for making an AsyncIterable awaitable.
 
@@ -42,7 +50,7 @@ class _AwaitableAsyncIterableMixin(AsyncIterable[T]):
         [0, 1, 2, 3]
     """
 
-    __wrapped__: AsyncIterable[T]
+    __wrapped__: AsyncIterable[T] | ViewFn[T]
     def __await__(self) -> Generator[Any, Any, list[T]]:
         """
         Asynchronously iterate through the {cls} and return all {obj}.
@@ -169,6 +177,12 @@ class ASyncIterator(_AwaitableAsyncIterableMixin[T], Iterator[T]):
         - :class:`ASyncSorter`
     """
 
+    @classmethod
+    @overload
+    def wrap(cls, aiterator: AsyncIterator[T]) -> ASyncIterator[T]: ...
+    @classmethod
+    @overload
+    def wrap(cls, async_gen_func: AsyncGenFunc[P, T]) -> ASyncGeneratorFunction[P, T]: ...
     def __next__(self) -> T:
         """
         Synchronously fetch the next item from the {cls}.
@@ -186,7 +200,7 @@ class ASyncIterator(_AwaitableAsyncIterableMixin[T], Iterator[T]):
             SyncModeInAsyncContextError: If the event loop is already running.
 
         """
-    __wrapped__: AsyncIterator[T]
+    __wrapped__: AsyncIterator[T] | ViewFn[T]
     def __init__(self, async_iterator: AsyncIterator[T]) -> None:
         """
         Initializes the ASyncIterator with an async iterator.
@@ -261,7 +275,9 @@ class ASyncGeneratorFunction(Generic[P, T]):
             **kwargs: Keyword arguments for the function.
         """
 
-    def __get__(self, instance: V, owner: type[V]) -> ASyncGeneratorFunction[P, T]:
+    def __get__(
+        self: ASyncGeneratorFunction[Concatenate[V, Q], T], instance: V, owner: type[V]
+    ) -> ASyncGeneratorFunction[Q, T]:
         """Descriptor method to make the function act like a non-data descriptor."""
 
     @property
@@ -345,7 +361,7 @@ class ASyncSorter(_ASyncView[T]):
             reverse (optional): If True, the list elements will be sorted in reverse order. Defaults to False.
         """
 
-    def __aiter__(self) -> AsyncIterator[T]:
+    def __aiter__(self) -> Self:
         """
         Return an async iterator for the {cls}.
 
@@ -356,4 +372,4 @@ class ASyncSorter(_ASyncView[T]):
             An async iterator that will yield the sorted {obj}.
         """
 
-    def __anext__(self) -> T: ...
+    def __anext__(self) -> Coroutine[Any, Any, T]: ...

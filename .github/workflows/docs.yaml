@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - master
-      
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -14,7 +14,7 @@ permissions:
   contents: write
   id-token: write
   pages: write
-  
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -25,7 +25,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.14'
+          python-version: "3.14"
 
       - name: Install ez-a-sync and docs dependencies
         run: pip install . sphinx sphinx-rtd-theme
@@ -42,21 +42,21 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./docs/_build/html
-          
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
           ref: gh-pages
-          
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
-        
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
           # Upload entire repository
-          path: '.'
-          
+          path: "."
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

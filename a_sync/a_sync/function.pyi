@@ -1,14 +1,28 @@
 import functools
 from logging import Logger
-from typing import Any, Coroutine, Generic, Literal, overload
+from typing import Any, Callable, Coroutine, Generic, Literal, overload
 
-from typing_extensions import Concatenate, Unpack
+from typing_extensions import Concatenate, Never, Unpack
 
 from a_sync import TaskMapping
-from a_sync._typing import (AnyBoundMethod, AnyFn, AnyIterable, B, CoroFn, DefaultMode, MaybeCoro,
-                            ModifierKwargs, P, SyncFn, T)
-from a_sync.a_sync.method import (ASyncBoundMethod, ASyncBoundMethodAsyncDefault,
-                                  ASyncBoundMethodSyncDefault)
+from a_sync._typing import (
+    AnyBoundMethod,
+    AnyFn,
+    AnyIterable,
+    B,
+    CoroFn,
+    DefaultMode,
+    MaybeCoro,
+    ModifierKwargs,
+    P,
+    SyncFn,
+    T,
+)
+from a_sync.a_sync.method import (
+    ASyncBoundMethod,
+    ASyncBoundMethodAsyncDefault,
+    ASyncBoundMethodSyncDefault,
+)
 from a_sync.a_sync.modifiers.manager import ModifierManager
 
 logger: Logger
@@ -40,7 +54,9 @@ class _ModifiedMixin:
             - :attr:`ModifierManager.default`
         """
 
-class ASyncFunction(_ModifiedMixin, Generic[P, T]):
+class _ASyncFunction(_ModifiedMixin): ...
+
+class ASyncFunction(_ASyncFunction, Generic[P, T]):
     """
     A callable wrapper object that can be executed both synchronously and asynchronously.
 
@@ -106,7 +122,9 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
         """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T:
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T:
         """
         Calls the wrapped function synchronously.
 
@@ -120,9 +138,7 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
         """
 
     @overload
-    def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
-    ) -> Coroutine[Any, Any, T]:
+    def __call__(self, *args: Any, sync: Literal[False], **kwargs: Any) -> Coroutine[Any, Any, T]:
         """
         Calls the wrapped function asynchronously.
 
@@ -136,7 +152,7 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
         """
 
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T:
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T:
         """
         Calls the wrapped function synchronously.
 
@@ -151,7 +167,7 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]:
         """
         Calls the wrapped function asynchronously.
@@ -179,7 +195,7 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
         """
 
     @functools.cached_property
-    def fn(self):
+    def fn(self) -> Callable[P, MaybeCoro[T]]:
         """
         Returns the final wrapped version of :attr:`ASyncFunction._fn` decorated with all of the a_sync goodness.
 
@@ -191,13 +207,18 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
             - :meth:`_sync_wrap`
         """
 
+    def is_async_def(self) -> bool: ...
+    @property
+    def _modified_fn(self) -> AnyFn[P, T]: ...
+    @property
+    def _asyncified(self) -> CoroFn[P, T]: ...
     def map(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
-    ) -> TaskMapping[P, T]:
+        **function_kwargs: object
+    ) -> TaskMapping[Any, T]:
         """
         Creates a TaskMapping for the wrapped function with the given iterables.
 
@@ -216,10 +237,10 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     async def any(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
+        **function_kwargs: object
     ) -> bool:
         """
         Checks if any result of the function applied to the iterables is truthy.
@@ -239,10 +260,10 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     async def all(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
+        **function_kwargs: object
     ) -> bool:
         """
         Checks if all results of the function applied to the iterables are truthy.
@@ -262,10 +283,10 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     async def min(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
+        **function_kwargs: object
     ) -> T:
         """
         Finds the minimum result of the function applied to the iterables.
@@ -285,10 +306,10 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     async def max(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
+        **function_kwargs: object
     ) -> T:
         """
         Finds the maximum result of the function applied to the iterables.
@@ -308,10 +329,10 @@ class ASyncFunction(_ModifiedMixin, Generic[P, T]):
 
     async def sum(
         self,
-        *iterables: AnyIterable[P.args],
+        *iterables: AnyIterable[Any],
         concurrency: int | None = None,
         task_name: str = "",
-        **function_kwargs: P.kwargs
+        **function_kwargs: object
     ) -> T:
         """
         Calculates the sum of the results of the function applied to the iterables.
@@ -373,7 +394,7 @@ class ASyncDecorator(_ModifiedMixin):
         """
 
     @overload
-    def __call__(self, func: CoroFn[P, T]) -> ASyncFunctionAsyncDefault[P, T]:
+    def __call__(self, func: CoroFn[P, T]) -> ASyncFunctionAsyncDefault[P, T]:  # type: ignore[overload-overlap]
         """
         Decorates a function with async or sync behavior based on the default modifier.
 
@@ -425,16 +446,18 @@ class ASyncFunctionSyncDefault(ASyncFunction[P, T]):
     """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
+        self, *args: Any, sync: Literal[False], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T: ...
@@ -464,24 +487,28 @@ class ASyncFunctionAsyncDefault(ASyncFunction[P, T]):
     """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T: ...  # type: ignore[overload-overlap]
     @overload
     def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
+        self, *args: Any, sync: Literal[False], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T: ...  # type: ignore[overload-overlap]
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, T]: ...
     __docstring_append__: str
 
 class ASyncDecoratorSyncDefault(ASyncDecorator):
+    @overload  # type: ignore[override]  # The explicit default changes the return mode.
+    def __call__(self, func: CoroFn[Concatenate[B, P], T]) -> ASyncBoundMethodSyncDefault[B, P, T]: ...  # type: ignore[overload-overlap]
     @overload
-    def __call__(self, func: AnyFn[Concatenate[B, P], T]) -> ASyncBoundMethodSyncDefault[P, T]:
+    def __call__(self, func: SyncFn[Concatenate[B, P], T]) -> ASyncBoundMethodSyncDefault[B, P, T]:
         """
         Decorates a bound method with synchronous default behavior.
 
@@ -511,7 +538,9 @@ class ASyncDecoratorSyncDefault(ASyncDecorator):
         """
 
     @overload
-    def __call__(self, func: AnyFn[P, T]) -> ASyncFunctionSyncDefault[P, T]:
+    def __call__(self, func: CoroFn[P, T]) -> ASyncFunctionSyncDefault[P, T]: ...
+    @overload
+    def __call__(self, func: SyncFn[P, T]) -> ASyncFunctionSyncDefault[P, T]:
         """
         Decorates a function with synchronous default behavior.
 
@@ -526,8 +555,10 @@ class ASyncDecoratorSyncDefault(ASyncDecorator):
         """
 
 class ASyncDecoratorAsyncDefault(ASyncDecorator):
+    @overload  # type: ignore[override]  # The explicit default changes the return mode.
+    def __call__(self, func: CoroFn[Concatenate[B, P], T]) -> ASyncBoundMethodAsyncDefault[B, P, T]: ...  # type: ignore[overload-overlap]
     @overload
-    def __call__(self, func: AnyFn[Concatenate[B, P], T]) -> ASyncBoundMethodAsyncDefault[P, T]:
+    def __call__(self, func: SyncFn[Concatenate[B, P], T]) -> ASyncBoundMethodAsyncDefault[B, P, T]:
         """
         Decorates a bound method with asynchronous default behavior.
 
@@ -557,7 +588,9 @@ class ASyncDecoratorAsyncDefault(ASyncDecorator):
         """
 
     @overload
-    def __call__(self, func: AnyFn[P, T]) -> ASyncFunctionAsyncDefault[P, T]:
+    def __call__(self, func: CoroFn[P, T]) -> ASyncFunctionAsyncDefault[P, T]: ...
+    @overload
+    def __call__(self, func: SyncFn[P, T]) -> ASyncFunctionAsyncDefault[P, T]:
         """
         Decorates a function with asynchronous default behavior.
 

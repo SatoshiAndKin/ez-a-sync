@@ -1,9 +1,19 @@
-from collections.abc import ItemsView, Iterator, KeysView, ValuesView
+from collections.abc import Iterator
 from concurrent.futures import Executor
 from typing import Any, Final
 
-from a_sync._typing import (CacheType, CoroFn, DefaultMode, ModifierKwargs, P, SemaphoreSpec,
-                            SyncFn, T)
+from _collections_abc import dict_items, dict_keys, dict_values
+
+from a_sync._typing import (
+    CacheType,
+    CoroFn,
+    DefaultMode,
+    ModifierKwargs,
+    P,
+    SemaphoreSpec,
+    SyncFn,
+    T,
+)
 from a_sync.a_sync.config import null_modifiers, user_set_default_modifiers
 from a_sync.a_sync.modifiers import cache, limiter, semaphores
 
@@ -139,7 +149,7 @@ class ModifierManager(dict[str, Any]):
             >>> modified_function = manager.apply_sync_modifiers(my_function)
         """
 
-    def keys(self) -> KeysView[str]:
+    def keys(self) -> dict_keys[str, Any]:
         """Returns the keys of the modifiers.
 
         Examples:
@@ -148,7 +158,7 @@ class ModifierManager(dict[str, Any]):
             ['cache_type']
         """
 
-    def values(self) -> ValuesView[Any]:
+    def values(self) -> dict_values[str, Any]:
         """Returns the values of the modifiers.
 
         Examples:
@@ -157,7 +167,7 @@ class ModifierManager(dict[str, Any]):
             ['memory']
         """
 
-    def items(self) -> ItemsView[str, Any]:
+    def items(self) -> dict_items[str, Any]:
         """Returns the items of the modifiers.
 
         Examples:
@@ -166,7 +176,7 @@ class ModifierManager(dict[str, Any]):
             [('cache_type', 'memory')]
         """
 
-    def __contains__(self, key: str) -> bool:
+    def __contains__(self, key: object) -> bool:
         """Checks if a key is in the modifiers.
 
         Args:
