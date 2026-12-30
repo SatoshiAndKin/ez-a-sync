@@ -6,10 +6,10 @@ to protect tasks from cancellation.
 """
 
 import asyncio
-from functools import partial
 import typing
 import weakref
 from collections.abc import Awaitable, Generator
+from functools import partial
 from logging import getLogger
 from types import TracebackType
 from typing import Any, Optional

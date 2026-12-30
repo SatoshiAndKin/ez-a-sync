@@ -11,14 +11,17 @@ import logging
 import weakref
 from typing import Any, Coroutine, Generic, Literal, Type, final, overload
 
-from typing_extensions import Concatenate, Self, Unpack
+from typing_extensions import Concatenate, Never, Self, Unpack
 
 from a_sync import TaskMapping
-from a_sync._typing import AnyFn, AnyIterable, I, MaybeCoro, ModifierKwargs, P, T
+from a_sync._typing import AnyFn, AnyIterable, CoroFn, I, MaybeCoro, ModifierKwargs, P, SyncFn, T
 from a_sync.a_sync._descriptor import ASyncDescriptor
 from a_sync.a_sync.abstract import ASyncABC
-from a_sync.a_sync.function import (ASyncFunction, ASyncFunctionAsyncDefault,
-                                    ASyncFunctionSyncDefault)
+from a_sync.a_sync.function import (
+    ASyncFunction,
+    ASyncFunctionAsyncDefault,
+    ASyncFunctionSyncDefault,
+)
 
 METHOD_CACHE_TTL: Literal[3600]
 logger: logging.Logger
@@ -60,7 +63,21 @@ class ASyncMethodDescriptor(ASyncDescriptor[I, P, T]):
         - :class:`ASyncFunction`
     """
 
-    __wrapped__: AnyFn[P, T]
+    __wrapped__: AnyFn[Concatenate[I, P], T]
+    @overload
+    def __init__(
+        self,
+        _fget: CoroFn[Concatenate[I, P], T],
+        field_name: str | None = None,
+        **modifiers: Unpack[ModifierKwargs]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        _fget: SyncFn[Concatenate[I, P], T],
+        field_name: str | None = None,
+        **modifiers: Unpack[ModifierKwargs]
+    ) -> None: ...
     async def __call__(self, instance: I, *args: P.args, **kwargs: P.kwargs) -> T:
         """
         Asynchronously call the method.
@@ -152,7 +169,7 @@ class ASyncMethodDescriptorSyncDefault(ASyncMethodDescriptor[I, P, T]):
         - :class:`ASyncFunctionSyncDefault`
     """
 
-    default: str
+    default: Literal["sync"]
     any: ASyncFunctionSyncDefault[Concatenate[AnyIterable[I], P], bool]
     all: ASyncFunctionSyncDefault[Concatenate[AnyIterable[I], P], bool]
     min: ASyncFunctionSyncDefault[Concatenate[AnyIterable[I], P], T]
@@ -165,7 +182,6 @@ class ASyncMethodDescriptorSyncDefault(ASyncMethodDescriptor[I, P, T]):
     @overload
     def __get__(self, instance: I, owner: Type[I]) -> ASyncBoundMethodSyncDefault[I, P, T]: ...
 
-@final
 class ASyncMethodDescriptorAsyncDefault(ASyncMethodDescriptor[I, P, T]):
     """
     A descriptor for asynchronous methods with an asynchronous default.
@@ -193,7 +209,7 @@ class ASyncMethodDescriptorAsyncDefault(ASyncMethodDescriptor[I, P, T]):
         - :class:`ASyncFunctionAsyncDefault`
     """
 
-    default: str
+    default: Literal["async"]
     any: ASyncFunctionAsyncDefault[Concatenate[AnyIterable[I], P], bool]
     all: ASyncFunctionAsyncDefault[Concatenate[AnyIterable[I], P], bool]
     min: ASyncFunctionAsyncDefault[Concatenate[AnyIterable[I], P], T]
@@ -267,16 +283,18 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
+        self, *args: Any, sync: Literal[False], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> MaybeCoro[T]: ...
@@ -310,7 +328,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> TaskMapping[I, T]:
         """
         Create a TaskMapping for this method.
@@ -335,7 +353,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> bool:
         """
         Check if any of the results are truthy.
@@ -356,7 +374,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> bool:
         """
         Check if all of the results are truthy.
@@ -377,7 +395,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> T:
         """
         Find the minimum result.
@@ -398,7 +416,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> T:
         """
         Find the maximum result.
@@ -419,7 +437,7 @@ class ASyncBoundMethod(ASyncFunction[P, T], Generic[I, P, T]):
         *iterables: AnyIterable[I],
         concurrency: int | None = None,
         task_name: str = "",
-        **kwargs: P.kwargs
+        **kwargs: object
     ) -> T:
         """
         Calculate the sum of the results.
@@ -463,20 +481,21 @@ class ASyncBoundMethodSyncDefault(ASyncBoundMethod[I, P, T]):
     """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
+        self, *args: Any, sync: Literal[False], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T: ...
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T: ...
-    def __call__(self, *args, **kwargs): ...
 
 class ASyncBoundMethodAsyncDefault(ASyncBoundMethod[I, P, T]):
     """
@@ -506,17 +525,18 @@ class ASyncBoundMethodAsyncDefault(ASyncBoundMethod[I, P, T]):
     """
 
     @overload
-    def __call__(self, *args: P.args, sync: Literal[True], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, sync: bool, asynchronous: bool, **kwargs: Any) -> Never: ...
+    @overload
+    def __call__(self, *args: Any, sync: Literal[True], **kwargs: Any) -> T: ...  # type: ignore[overload-overlap]
     @overload
     def __call__(
-        self, *args: P.args, sync: Literal[False], **kwargs: P.kwargs
+        self, *args: Any, sync: Literal[False], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
-    def __call__(self, *args: P.args, asynchronous: Literal[False], **kwargs: P.kwargs) -> T: ...
+    def __call__(self, *args: Any, asynchronous: Literal[False], **kwargs: Any) -> T: ...  # type: ignore[overload-overlap]
     @overload
     def __call__(
-        self, *args: P.args, asynchronous: Literal[True], **kwargs: P.kwargs
+        self, *args: Any, asynchronous: Literal[True], **kwargs: Any
     ) -> Coroutine[Any, Any, T]: ...
     @overload
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, T]: ...
-    def __call__(self, *args, **kwargs): ...

@@ -15,9 +15,9 @@ from a_sync._typing import (
     DefaultMode,
     I,
     ModifierKwargs,
-    _ModifierKwargsNoDefault,
     P,
     T,
+    _ModifierKwargsNoDefault,
 )
 from a_sync.a_sync import config as config
 from a_sync.a_sync._descriptor import ASyncDescriptor as ASyncDescriptor
@@ -32,7 +32,7 @@ from a_sync.task import TaskMapping as TaskMapping
 
 logger: Logger
 
-class _ASyncPropertyDescriptorBase(ASyncDescriptor[I, tuple[()], T]):
+class _ASyncPropertyDescriptorBase(ASyncDescriptor[I, [], T]):
     """Base class for creating asynchronous properties.
 
     This class provides the foundation for defining properties that can be accessed
@@ -40,12 +40,12 @@ class _ASyncPropertyDescriptorBase(ASyncDescriptor[I, tuple[()], T]):
     operations such as `any`, `all`, `min`, `max`, and `sum`.
     """
 
-    any: ASyncFunction[AnyIterable[I], bool]
-    all: ASyncFunction[AnyIterable[I], bool]
-    min: ASyncFunction[AnyIterable[I], T]
-    max: ASyncFunction[AnyIterable[I], T]
-    sum: ASyncFunction[AnyIterable[I], T]
-    hidden_method_descriptor: HiddenMethodDescriptor[T]
+    any: ASyncFunction[[AnyIterable[I]], bool]
+    all: ASyncFunction[[AnyIterable[I]], bool]
+    min: ASyncFunction[[AnyIterable[I]], T]
+    max: ASyncFunction[[AnyIterable[I]], T]
+    sum: ASyncFunction[[AnyIterable[I]], T]
+    hidden_method_descriptor: HiddenMethodDescriptor[I, T]
     __wrapped__: Callable[[I], T]
     hidden_method_name: str
     def __init__(
@@ -77,7 +77,7 @@ class _ASyncPropertyDescriptorBase(ASyncDescriptor[I, tuple[()], T]):
             The property value.
         """
 
-    def map(
+    def map(  # type: ignore[override]  # Properties accept one iterable and an optional owner.
         self,
         instances: AnyIterable[I],
         owner: type[I] | None = None,
@@ -108,17 +108,16 @@ class ASyncPropertyDescriptorSyncDefault(ASyncPropertyDescriptor[I, T]):
     synchronously but can also be used asynchronously if needed.
     """
 
-    default: str
-    any: ASyncFunctionSyncDefault[AnyIterable[I], bool]
-    all: ASyncFunctionSyncDefault[AnyIterable[I], bool]
-    min: ASyncFunctionSyncDefault[AnyIterable[I], T]
-    max: ASyncFunctionSyncDefault[AnyIterable[I], T]
-    sum: ASyncFunctionSyncDefault[AnyIterable[I], T]
-    @overload
+    default: Literal["sync"]
+    any: ASyncFunctionSyncDefault[[AnyIterable[I]], bool]
+    all: ASyncFunctionSyncDefault[[AnyIterable[I]], bool]
+    min: ASyncFunctionSyncDefault[[AnyIterable[I]], T]
+    max: ASyncFunctionSyncDefault[[AnyIterable[I]], T]
+    sum: ASyncFunctionSyncDefault[[AnyIterable[I]], T]
+    @overload  # type: ignore[override]  # A synchronous property returns the resolved value.
     def __get__(self, instance: None, owner: type[I]) -> Self: ...
     @overload
     def __get__(self, instance: I, owner: type[I]) -> T: ...
-    def __get__(self, instance: I | None, owner: type[I]) -> T | Self: ...
 
 @final
 class ASyncPropertyDescriptorAsyncDefault(ASyncPropertyDescriptor[I, T]):
@@ -129,12 +128,12 @@ class ASyncPropertyDescriptorAsyncDefault(ASyncPropertyDescriptor[I, T]):
     asynchronously but can also be used synchronously if needed.
     """
 
-    default: str
-    any: ASyncFunctionAsyncDefault[AnyIterable[I], bool]
-    all: ASyncFunctionAsyncDefault[AnyIterable[I], bool]
-    min: ASyncFunctionAsyncDefault[AnyIterable[I], T]
-    max: ASyncFunctionAsyncDefault[AnyIterable[I], T]
-    sum: ASyncFunctionAsyncDefault[AnyIterable[I], T]
+    default: Literal["async"]
+    any: ASyncFunctionAsyncDefault[[AnyIterable[I]], bool]
+    all: ASyncFunctionAsyncDefault[[AnyIterable[I]], bool]
+    min: ASyncFunctionAsyncDefault[[AnyIterable[I]], T]
+    max: ASyncFunctionAsyncDefault[[AnyIterable[I]], T]
+    sum: ASyncFunctionAsyncDefault[[AnyIterable[I]], T]
 
 ASyncPropertyDecorator = Callable[[AnyGetterFunction[I, T]], ASyncPropertyDescriptor[I, T]]
 ASyncPropertyDecoratorSyncDefault = Callable[
@@ -152,10 +151,6 @@ def a_sync_property(
 def a_sync_property(
     func: AnyGetterFunction[I, T], **modifiers: Unpack[ModifierKwargs]
 ) -> ASyncPropertyDescriptor[I, T]: ...
-@overload
-def a_sync_property(
-    func: Literal[None], default: Literal["sync"], **modifiers: Unpack[_ModifierKwargsNoDefault]
-) -> ASyncPropertyDecoratorSyncDefault[I, T]: ...
 @overload
 def a_sync_property(
     func: Literal[None], default: Literal["sync"], **modifiers: Unpack[_ModifierKwargsNoDefault]
@@ -266,11 +261,10 @@ class ASyncCachedPropertyDescriptorSyncDefault(ASyncCachedPropertyDescriptor[I, 
     """
 
     default: Literal["sync"]
-    @overload
+    @overload  # type: ignore[override]  # A synchronous property returns the resolved value.
     def __get__(self, instance: None, owner: type[I]) -> Self: ...
     @overload
     def __get__(self, instance: I, owner: type[I]) -> T: ...
-    def __get__(self, instance: I | None, owner: type[I]) -> T | Self: ...
 
 class ASyncCachedPropertyDescriptorAsyncDefault(ASyncCachedPropertyDescriptor[I, T]):
     """
@@ -343,7 +337,7 @@ def a_sync_cached_property(
     **modifiers: Unpack[_ModifierKwargsNoDefault]
 ) -> ASyncCachedPropertyDescriptor[I, T]: ...
 @final
-class HiddenMethod(ASyncBoundMethodAsyncDefault[I, tuple[()], T]):
+class HiddenMethod(ASyncBoundMethodAsyncDefault[I, [], T]):
     """Represents a hidden method for asynchronous properties.
 
     This class is used internally to manage hidden methods associated with
@@ -372,7 +366,7 @@ class HiddenMethod(ASyncBoundMethodAsyncDefault[I, tuple[()], T]):
         """Returns an awaitable for the method."""
 
 @final
-class HiddenMethodDescriptor(ASyncMethodDescriptorAsyncDefault[I, tuple[()], T]):
+class HiddenMethodDescriptor(ASyncMethodDescriptorAsyncDefault[I, [], T]):
     """Descriptor for hidden methods associated with asynchronous properties.
 
     This class is used internally to manage hidden methods associated with
@@ -398,6 +392,9 @@ class HiddenMethodDescriptor(ASyncMethodDescriptorAsyncDefault[I, tuple[()], T])
             ValueError: If _fget is not callable.
         """
 
+    @overload
+    def __get__(self, instance: None, owner: type[I]) -> Self: ...
+    @overload
     def __get__(self, instance: I, owner: type[I]) -> HiddenMethod[I, T]:
         """Retrieves the hidden method for the property.
 

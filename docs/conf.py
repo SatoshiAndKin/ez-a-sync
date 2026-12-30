@@ -8,6 +8,7 @@
 
 import os
 import sys
+from typing import TypeVar
 
 project = "ez-a-sync"
 copyright = "2024, BobTheBuidler"
@@ -94,6 +95,9 @@ SKIP_MODULES = [
 
 
 def skip_undesired_members(app, what, name, obj, skip, options):
+    if isinstance(obj, TypeVar):
+        return True
+
     # skip some submodules (not sure if this works right or if its even desired)
     if what == "module" and getattr(obj, "__name__", None) in SKIP_MODULES:
         skip = True

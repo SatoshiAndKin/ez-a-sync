@@ -1,16 +1,29 @@
 # mypy: disable-error-code=valid-type
+from collections.abc import Callable
 from concurrent.futures import Executor
-from typing import Literal, Union, overload
+from typing import Any, Literal, Union, overload
 
 from typing_extensions import Unpack
 
-from a_sync._typing import (AnyFn, CoroFn, DefaultMode, ModifierKwargs,
-                            _ModifierKwargsNoDefault, _ModifierKwargsNoDefaultExecutor,
-                            _ModifierKwargsNoExecutor, P, SyncFn, T)
+from a_sync._typing import (
+    CoroFn,
+    DefaultMode,
+    ModifierKwargs,
+    P,
+    SyncFn,
+    T,
+    _ModifierKwargsNoDefault,
+    _ModifierKwargsNoDefaultExecutor,
+)
 from a_sync.a_sync import config
-from a_sync.a_sync.function import (ASyncDecorator, ASyncDecoratorAsyncDefault,
-                                    ASyncDecoratorSyncDefault, ASyncFunction,
-                                    ASyncFunctionAsyncDefault, ASyncFunctionSyncDefault)
+from a_sync.a_sync.function import (
+    ASyncDecorator,
+    ASyncDecoratorAsyncDefault,
+    ASyncDecoratorSyncDefault,
+    ASyncFunction,
+    ASyncFunctionAsyncDefault,
+    ASyncFunctionSyncDefault,
+)
 
 ########################
 # The a_sync decorator #
@@ -27,6 +40,7 @@ from a_sync.a_sync.function import (ASyncDecorator, ASyncDecoratorAsyncDefault,
 
 @overload
 def a_sync(
+    *,
     default: Literal["async"],
     executor: Executor,
     **modifiers: Unpack[_ModifierKwargsNoDefaultExecutor],
@@ -57,6 +71,7 @@ def a_sync(
 
 @overload
 def a_sync(
+    *,
     default: Literal["async"],
     **modifiers: Unpack[_ModifierKwargsNoDefault],
 ) -> ASyncDecoratorAsyncDefault:
@@ -85,6 +100,7 @@ def a_sync(
 
 @overload
 def a_sync(
+    *,
     default: Literal["sync"],
     executor: Executor,
     **modifiers: Unpack[_ModifierKwargsNoDefaultExecutor],
@@ -115,6 +131,7 @@ def a_sync(
 
 @overload
 def a_sync(
+    *,
     default: Literal["sync"],
     **modifiers: Unpack[_ModifierKwargsNoDefault],
 ) -> ASyncDecoratorSyncDefault:
@@ -143,8 +160,9 @@ def a_sync(
 
 @overload
 def a_sync(
+    *,
     executor: Executor,
-    **modifiers: Unpack[_ModifierKwargsNoExecutor],
+    **modifiers: Unpack[_ModifierKwargsNoDefaultExecutor],
 ) -> ASyncDecoratorSyncDefault:
     """
     Creates a synchronous default decorator to run a sync function in an executor when called asynchronously.
@@ -196,7 +214,7 @@ def a_sync(
 
 
 @overload  # async def, None default
-def a_sync(
+def a_sync(  # type: ignore[overload-overlap]  # A coroutine is also a callable.
     coro_fn: CoroFn[P, T],
     default: Literal[None] = None,
     **modifiers: Unpack[_ModifierKwargsNoDefault],
@@ -288,7 +306,7 @@ def a_sync(
 @overload  # if you try to use default as the only arg
 def a_sync(
     coro_fn: Literal["async"],
-    default: Literal[None],
+    default: Literal[None] = None,
     **modifiers: Unpack[_ModifierKwargsNoDefault],
 ) -> ASyncDecoratorAsyncDefault:
     """
@@ -495,43 +513,13 @@ def a_sync(
     """
 
 
-@overload  # if you try to use default as the only arg
-def a_sync(
-    coro_fn: Literal["sync"],
-    default: Literal[None],
-    **modifiers: Unpack[_ModifierKwargsNoDefault],
-) -> ASyncDecoratorSyncDefault:
-    """
-    Creates a synchronous default decorator with no default execution mode specified.
-
-    Args:
-        coro_fn: Specifies the default execution mode as 'sync'.
-        default: Specifies no default execution mode.
-        **modifiers: Additional keyword arguments to modify the behavior of the decorated function.
-
-    Examples:
-        Using 'sync' as the only argument:
-
-        >>> @a_sync('sync')
-        ... def my_function():
-        ...     return True
-        >>> my_function()
-        True
-        >>> await my_function(sync=False)
-        True
-
-    See Also:
-        :class:`ASyncDecoratorSyncDefault`
-    """
-
-
 # catchall
 def a_sync(
-    coro_fn: AnyFn[P, T] | None = None,
+    coro_fn: Callable[..., Any] | DefaultMode = None,
     default: DefaultMode = config.DEFAULT_MODE,
     # default values are set by passing these kwargs into a ModifierManager object.
-    **modifiers: Unpack[_ModifierKwargsNoDefault],
-) -> Union[ASyncDecorator, "ASyncFunction[P, T]"]:
+    **modifiers: Any,
+) -> Union[ASyncDecorator, "ASyncFunction[..., Any]"]:
     """
     A versatile decorator that enables both synchronous and asynchronous execution of functions.
 
@@ -639,6 +627,7 @@ def a_sync(
         default = coro_fn  # type: ignore [assignment]
         coro_fn = None
 
+    deco: ASyncDecorator
     if default == "sync":
         deco = ASyncDecoratorSyncDefault(default=default, **modifiers)
     elif default == "async":

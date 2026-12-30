@@ -13,7 +13,7 @@ class Priority(Protocol):
     def __lt__(self, other) -> bool: ...
 
 PT = TypeVar("PT", bound=Priority)
-CM = TypeVar("CM", bound="_AbstractPrioritySemaphoreContextManager[Priority]")
+CM = TypeVar("CM", bound="_AbstractPrioritySemaphoreContextManager[Any]")
 
 class Comparable(Protocol):
     """Protocol for annotating comparable types."""

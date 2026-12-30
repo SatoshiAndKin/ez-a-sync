@@ -23,7 +23,7 @@ import signal
 import threading
 import weakref
 from asyncio import sleep
-from asyncio.futures import _convert_future_exc
+from asyncio.futures import _convert_future_exc  # type: ignore[attr-defined]
 from collections.abc import Callable
 from concurrent.futures import _base, thread
 from typing import Any, Literal, overload
@@ -137,8 +137,8 @@ class _AsyncExecutorMixin(concurrent.futures.Executor, _DebugDaemonMixin):
         """
         return fn(*args, **kwargs) if self.sync_mode else await self.submit(fn, *args, **kwargs)
 
-    @overload
-    def submit(self, fn: Callable[P, T], *args: P.args, fire_and_forget: Literal[True], **kwargs: P.kwargs) -> None:  # type: ignore [override]
+    @overload  # type: ignore[override]  # Unlike concurrent.futures, this executor returns an asyncio future.
+    def submit(self, fn: Callable[..., T], *args: Any, fire_and_forget: Literal[True], **kwargs: Any) -> None:  # type: ignore[overload-overlap]
         """
         Submits a job to the executor without expecting a result back. The executor will execute the task silently.
 
@@ -174,7 +174,10 @@ class _AsyncExecutorMixin(concurrent.futures.Executor, _DebugDaemonMixin):
             - :meth:`run` for running functions with the executor.
         """
 
-    def submit(self, fn: Callable[P, T], *args: P.args, fire_and_forget: bool = False, **kwargs: P.kwargs) -> asyncio.Future[T] | None:  # type: ignore [override]
+    # ParamSpec cannot express the extra keyword-only fire_and_forget flag.
+    def submit(  # type: ignore[misc]
+        self, fn: Callable[..., T], *args: Any, fire_and_forget: bool = False, **kwargs: Any
+    ) -> asyncio.Future[T] | None:
         # sourcery skip: simplify-boolean-comparison
         """
         Submits a job to the executor and returns an :class:`asyncio.Future` that can be awaited for the result without blocking.
@@ -427,7 +430,7 @@ ProcessPoolExecutor = AsyncProcessPoolExecutor
 # Pruning thread pool
 
 
-def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # NOTE: NEW 'timeout'
+def _worker(executor_reference, work_queue, initializer, initargs, timeout, context=None):
     """
     Worker function for the PruningThreadPoolExecutor.
 
@@ -437,13 +440,17 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
         initializer: The initializer function.
         initargs: Arguments for the initializer.
         timeout: Timeout duration for pruning inactive threads.
+        context: The standard-library worker context on Python 3.14 and later.
 
     See Also:
         - :class:`PruningThreadPoolExecutor` for more details on thread pruning.
     """
-    if initializer is not None:
+    if context is not None or initializer is not None:
         try:
-            initializer(*initargs)
+            if context is not None:
+                context.initialize()
+            else:
+                initializer(*initargs)
         except BaseException:
             _base.LOGGER.critical("Exception in initializer:", exc_info=True)
             executor = executor_reference()
@@ -472,7 +479,10 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
                 continue
 
             if work_item is not None:
-                work_item.run()
+                if context is None:
+                    work_item.run()
+                else:
+                    work_item.run(context)
                 # Delete references to object. See issue16284
                 del work_item
 
@@ -498,6 +508,9 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
             del executor
     except BaseException:
         _base.LOGGER.critical("Exception in worker", exc_info=True)
+    finally:
+        if context is not None:
+            context.finalize()
 
 
 class PruningThreadPoolExecutor(AsyncThreadPoolExecutor):
@@ -575,15 +588,18 @@ class PruningThreadPoolExecutor(AsyncThreadPoolExecutor):
             num_threads = len(self._threads)
             if num_threads < self._max_workers:
                 thread_name = "%s_%d" % (self._thread_name_prefix or self, num_threads)
+                make_context = getattr(self, "_create_worker_context", None)
+                context = make_context() if make_context is not None else None
                 t = threading.Thread(
                     name=thread_name,
                     target=_worker,
                     args=(
                         weakref.ref(self, weakref_cb),
                         self._work_queue,
-                        self._initializer,
-                        self._initargs,
+                        self._initializer if context is None else None,
+                        self._initargs if context is None else (),
                         self._timeout,
+                        context,
                     ),
                 )
                 t.daemon = True

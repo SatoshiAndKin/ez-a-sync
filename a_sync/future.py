@@ -33,29 +33,26 @@ TODO include comparisons between the 'new way' with this future class and the 'o
 
 import concurrent.futures
 import sys
-from asyncio import Future, Task, get_event_loop
+from asyncio import Future, Task
 from collections.abc import Awaitable, Callable, Generator
 from decimal import Decimal
 from functools import partial, wraps
 from inspect import isawaitable
-from typing import TYPE_CHECKING, Any, Coroutine, Generic, Union, final, overload
+from types import CoroutineType
+from typing import Any, Concatenate, Generic, Union, cast, final
 
 from typing_extensions import Self, Unpack
 
 from a_sync._typing import AnyFn, I, MaybeAwaitable, ModifierKwargs, Numeric, P, T
-from a_sync.asyncio import create_task, igather
+from a_sync.a_sync._helpers import get_event_loop
+from a_sync.asyncio.create_task import create_task
+from a_sync.asyncio.igather import igather
 
-if not TYPE_CHECKING:
-    # To prevent circ import issues, we populate this later
-    a_sync = None
-
-else:
-    # this is just here to keep `a_sync` function-colored in the IDE
-    from a_sync import a_sync
+_a_sync: Callable[..., Any] | None = None
 
 
 def future(
-    callable: AnyFn[P, T] = None,
+    callable: AnyFn[P, T] | None = None,
     **kwargs: Unpack[ModifierKwargs],
 ) -> Callable[P, Union[T, "ASyncFuture[T]"]]:
     """
@@ -86,7 +83,7 @@ def future(
     return _ASyncFutureWrappedFn(callable, **kwargs)
 
 
-async def _gather_check_and_materialize(*things: Unpack[MaybeAwaitable[T]]) -> list[T]:
+async def _gather_check_and_materialize(*things: MaybeAwaitable[T]) -> list[T]:
     """
     Gathers and materializes a list of awaitable or non-awaitable items.
 
@@ -106,7 +103,7 @@ async def _gather_check_and_materialize(*things: Unpack[MaybeAwaitable[T]]) -> l
     return await igather(map(_check_and_materialize, things))
 
 
-async def _check_and_materialize(thing: T) -> T:
+async def _check_and_materialize(thing: MaybeAwaitable[T]) -> T:
     """
     Checks if an item is awaitable and materializes it.
 
@@ -122,7 +119,7 @@ async def _check_and_materialize(thing: T) -> T:
         >>> await _check_and_materialize(async_fn())
         42
     """
-    return await thing if isawaitable(thing) else thing
+    return await thing if isawaitable(thing) else cast(T, thing)
 
 
 def _materialize(meta: "ASyncFuture[T]") -> T:
@@ -150,7 +147,7 @@ def _materialize(meta: "ASyncFuture[T]") -> T:
         return get_event_loop().run_until_complete(meta)
     except RuntimeError as e:
         raise RuntimeError(
-            f"{meta} result is not set and the event loop is running, you will need to await it first"
+            f"{meta!r} result is not set and the event loop is running, you will need to await it first"
         ) from e
 
 
@@ -161,7 +158,7 @@ _cf_result = concurrent.futures.Future.result
 
 
 @final
-class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
+class ASyncFuture(concurrent.futures.Future[T], Awaitable[T]):
     """
     A class representing an asynchronous future result.
 
@@ -238,7 +235,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         self.__dependants: list[ASyncFuture] = []
         """A list of dependants."""
 
-        self.__task = None
+        self.__task: Task[T] | None = None
         """The task associated with the awaitable."""
 
         _cf_init(self)
@@ -271,7 +268,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         return [self, other] if isinstance(other, ASyncFuture) else [self]
 
     @property
-    def result(self) -> Callable[[], T] | Any:
+    def result(self) -> Any:  # type: ignore[override]  # Proxy the resolved value’s result attribute.
         # sourcery skip: assign-if-exp, reintroduce-else
         """
         If this future is not done, it will work like `cf.Future.result`. It will block, await the awaitable, and return the result when ready.
@@ -326,7 +323,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
             >>> future['key']
             'value'
         """
-        return _materialize(self)[key]
+        return cast(Any, _materialize(self))[key]
 
     # NOTE: broken, do not use. I think
     def __setitem__(self, key, value) -> None:
@@ -341,7 +338,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
             >>> future = ASyncFuture(asyncio.sleep(1, result={'key': 'value'}))
             >>> future['key'] = 'new_value'
         """
-        _materialize(self)[key] = value
+        cast(Any, _materialize(self))[key] = value
 
     # not sure what to call these
     def __contains__(self, key: Any) -> bool:
@@ -359,7 +356,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
             >>> 'key' in future
             True
         """
-        return key in _materialize(self)
+        return key in cast(Any, _materialize(self))
 
     # NOTE: broken, do not use. I think
     def __delitem__(self, key) -> None:
@@ -373,7 +370,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
             >>> future = ASyncFuture(asyncio.sleep(1, result={'key': 'value'}))
             >>> del future['key']
         """
-        del _materialize(self)[key]
+        del cast(Any, _materialize(self))[key]
 
     def __await__(self) -> Generator[Any, None, T]:
         return self._await().__await__()
@@ -396,7 +393,7 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         return result
 
     async def __call__(self, *args, **kwargs) -> Any:
-        return await self.__awaitable__(*args, **kwargs)
+        return await cast(Callable[..., Awaitable[Any]], self.__awaitable__)(*args, **kwargs)
 
     def __iadd__(self, other) -> "ASyncFuture":
         dependencies = self.__list_dependencies(other)
@@ -494,80 +491,6 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         a, b = await _gather_check_and_materialize(self, other)
         return a + b
 
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: int
-    ) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[float]", other: float
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[float]", other: int
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: float
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[Decimal]", other: Decimal
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[Decimal]", other: int
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: Decimal
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: Awaitable[int]
-    ) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[float]", other: Awaitable[float]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[float]", other: Awaitable[int]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: Awaitable[float]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[Decimal]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[Decimal]", other: Awaitable[int]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __add(
-        self: "ASyncFuture[int]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    async def __add(self, other) -> "Any":
-        a, b = await _gather_check_and_materialize(self, other)
-        return a + b
-
     async def __sub(self, other) -> "Any":
         a, b = await _gather_check_and_materialize(self, other)
         return a - b
@@ -588,129 +511,9 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         a, b = await _gather_check_and_materialize(self, other)
         return a**b
 
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: int
-    ) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[float]", other: float
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[float]", other: int
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: float
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[Decimal]", other: Decimal
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[Decimal]", other: int
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: Decimal
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: Awaitable[int]
-    ) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[float]", other: Awaitable[float]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[float]", other: Awaitable[int]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: Awaitable[float]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[Decimal]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[Decimal]", other: Awaitable[int]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __radd(
-        self: "ASyncFuture[int]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
-
     async def __radd(self, other) -> "Any":
         a, b = await _gather_check_and_materialize(other, self)
         return a + b
-
-    @overload
-    async def __rsub(self: "ASyncFuture[int]", other: int) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[float]", other: float) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[float]", other: int) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[int]", other: float) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[Decimal]", other: Decimal) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[Decimal]", other: int) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[int]", other: Decimal) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[int]", other: Awaitable[int]) -> "ASyncFuture[int]": ...
-
-    @overload
-    async def __rsub(
-        self: "ASyncFuture[float]", other: Awaitable[float]
-    ) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[float]", other: Awaitable[int]) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(self: "ASyncFuture[int]", other: Awaitable[float]) -> "ASyncFuture[float]": ...
-
-    @overload
-    async def __rsub(
-        self: "ASyncFuture[Decimal]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __rsub(
-        self: "ASyncFuture[Decimal]", other: Awaitable[int]
-    ) -> "ASyncFuture[Decimal]": ...
-
-    @overload
-    async def __rsub(
-        self: "ASyncFuture[int]", other: Awaitable[Decimal]
-    ) -> "ASyncFuture[Decimal]": ...
 
     async def __rsub(self, other) -> "Any":
         a, b = await _gather_check_and_materialize(other, self)
@@ -794,16 +597,16 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         return bool(_materialize(self))
 
     def __bytes__(self) -> bytes:
-        return bytes(_materialize(self))
+        return bytes(cast(Any, _materialize(self)))
 
     def __str__(self) -> str:
         return str(_materialize(self))
 
     def __int__(self) -> int:
-        return int(_materialize(self))
+        return int(cast(Any, _materialize(self)))
 
     def __float__(self) -> float:
-        return float(_materialize(self))
+        return float(cast(Any, _materialize(self)))
 
     # WIP internals
 
@@ -844,15 +647,16 @@ class ASyncFuture(concurrent.futures.Future, Awaitable[T]):
         return dependencies
 
     def __sizeof__(self) -> int:
-        if isinstance(self.__awaitable__, Coroutine):
-            return sum(sys.getsizeof(v) for v in self.__awaitable__.cr_frame.f_locals.values())
+        if isinstance(self.__awaitable__, CoroutineType):
+            frame = self.__awaitable__.cr_frame
+            return 0 if frame is None else sum(sys.getsizeof(v) for v in frame.f_locals.values())
         elif isinstance(self.__awaitable__, Future):
             raise NotImplementedError
         raise NotImplementedError
 
 
 @final
-class _ASyncFutureWrappedFn(Callable[P, ASyncFuture[T]]):
+class _ASyncFutureWrappedFn(Generic[P, T]):
     """
     A callable class to wrap functions and return `ASyncFuture` objects.
 
@@ -873,15 +677,19 @@ class _ASyncFutureWrappedFn(Callable[P, ASyncFuture[T]]):
     """
 
     __slots__ = "callable", "wrapped", "_callable_name"
+    callable: AnyFn[P, T]
+    wrapped: Callable[P, ASyncFuture[T]]
+    __name__: str
+    __qualname__: str
 
     def __init__(
         self,
-        callable: AnyFn[P, T] = None,
+        callable: AnyFn[P, T] | None = None,
         **kwargs: Unpack[ModifierKwargs],
     ):
-        if a_sync is None:
+        if _a_sync is None:
             _import_a_sync()
-            assert a_sync is not None
+            assert _a_sync is not None
 
         if callable:
             self.callable = callable
@@ -892,7 +700,7 @@ class _ASyncFutureWrappedFn(Callable[P, ASyncFuture[T]]):
             )
             """The name of the callable function."""
 
-            a_sync_callable = a_sync(callable, default="async", **kwargs)
+            a_sync_callable = _a_sync(callable, default="async", **kwargs)
 
             @wraps(callable)
             def future_wrap(*args: P.args, **kwargs: P.kwargs) -> "ASyncFuture[T]":
@@ -901,7 +709,9 @@ class _ASyncFutureWrappedFn(Callable[P, ASyncFuture[T]]):
             self.wrapped = future_wrap
             """The wrapped function returning ASyncFuture."""
         else:
-            self.wrapped = partial(_ASyncFutureWrappedFn, **kwargs)
+            self.wrapped = cast(
+                Callable[P, ASyncFuture[T]], partial(_ASyncFutureWrappedFn, **kwargs)
+            )
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> ASyncFuture[T]:
         return self.wrapped(*args, **kwargs)
@@ -993,17 +803,18 @@ class _ASyncFutureInstanceMethod(Generic[I, P, T]):
         self.__wrapper = wrapper
 
     def __repr__(self) -> str:
-        return (
-            f"<{self.__class__.__name__} for {self.__wrapper.callable} bound to {self.__instance}>"
-        )
+        return f"<{self.__class__.__name__} for {cast(_ASyncFutureWrappedFn[P, T], self.__wrapper).callable} bound to {self.__instance}>"
 
-    def __call__(self, /, *fn_args: P.args, **fn_kwargs: P.kwargs) -> T:
-        return self.__wrapper(self.__instance, *fn_args, **fn_kwargs)
+    def __call__(self, /, *fn_args: P.args, **fn_kwargs: P.kwargs) -> ASyncFuture[T]:
+        wrapper = cast(Callable[Concatenate[I, P], ASyncFuture[T]], self.__wrapper)
+        return wrapper(self.__instance, *fn_args, **fn_kwargs)
 
 
 def _import_a_sync():
-    global a_sync
-    from a_sync import a_sync
+    global _a_sync
+    from a_sync.a_sync.decorator import a_sync
+
+    _a_sync = a_sync
 
 
 __all__ = ["future", "ASyncFuture"]

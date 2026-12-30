@@ -22,14 +22,15 @@ from collections.abc import Awaitable, Callable
 from functools import wraps
 from heapq import heappop, heappush, heappushpop
 from logging import getLogger
-from typing import TYPE_CHECKING, Any, Concatenate, Final, Generic, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, Final, Generic, Literal, cast
 from weakref import WeakValueDictionary, proxy, ref
 
 from a_sync._smart import SmartFuture
 from a_sync._smart import _Key as _SmartKey
 from a_sync._smart import shield
 from a_sync._typing import P, T, V
-from a_sync.asyncio import create_task, igather
+from a_sync.asyncio.create_task import create_task
+from a_sync.asyncio.igather import igather
 from a_sync.functools import cached_property_unsafe
 
 logger: Final = getLogger(__name__)
@@ -68,6 +69,7 @@ class Queue(asyncio.Queue[T]):
         "_finished",
     )
     _queue: deque[T]
+    _unfinished_tasks: int
 
     def __bool__(self) -> Literal[True]:
         """A Queue will always exist, even without items."""
@@ -183,8 +185,8 @@ class Queue(asyncio.Queue[T]):
 
 
 def log_broken(
-    func: Callable[[Any], Awaitable[NoReturn]],
-) -> Callable[[Any], Awaitable[NoReturn]]:
+    func: Callable[[Any], Awaitable[None]],
+) -> Callable[[Any], Awaitable[None]]:
     @wraps(func)
     async def __worker_exc_wrap(self: "ProcessingQueue"):
         try:
@@ -198,11 +200,15 @@ def log_broken(
 
 
 _init: Callable[..., None] = asyncio.Queue.__init__
-_put_nowait = asyncio.Queue.put_nowait
+_put_nowait: Callable[..., None] = asyncio.Queue.put_nowait
 _loop_kwarg_deprecated = sys.version_info >= (3, 10)
 
 
-class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
+class _WorkerTask(Task[list[None]]):
+    _workers: tuple[Task[None], ...]
+
+
+class ProcessingQueue(asyncio.Queue[tuple[Any, ...]], Generic[P, V]):
     """
     A queue designed for processing tasks asynchronously with multiple workers.
 
@@ -219,6 +225,7 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
     """
 
     _closed: bool = False
+    _loop: AbstractEventLoop
     """Indicates whether the queue is closed."""
 
     __slots__ = "func", "num_workers"
@@ -347,7 +354,7 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
         """
         self._closed = True
 
-    async def put(self, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":
+    async def put(self, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":  # type: ignore[override]  # The queue accepts function arguments and returns a result future.
         # sourcery skip: use-contextlib-suppress
         """
         Asynchronously submits a task to the queue.
@@ -384,7 +391,7 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
                 raise
         return self.put_nowait(*args, **kwargs)
 
-    def put_nowait(self, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":
+    def put_nowait(self, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":  # type: ignore[override]  # The queue accepts function arguments and returns a result future.
         """
         Immediately submits a task to the queue without waiting.
 
@@ -401,7 +408,8 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
         """
         self._ensure_workers()
         if self._no_futs:
-            return _put_nowait(self, (args, kwargs))
+            _put_nowait(self, (args, kwargs))
+            return None  # type: ignore[return-value]  # return_data=False skips future allocation.
         fut: Future[V] = Future(loop=self._workers._loop)
         _put_nowait(self, (args, kwargs, proxy(fut)))
         return fut
@@ -411,19 +419,21 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
         if self._closed:
             raise RuntimeError(f"{type(self).__name__} is closed: ", self) from None
         if self._workers.done():
-            worker_subtasks: list["Task[NoReturn]"] = self._workers._workers
+            worker_subtasks = self._workers._workers
             for worker in worker_subtasks:
                 if worker.done():  # its only done if its broken
                     exc = worker.exception()
+                    assert exc is not None
                     # re-raise with clean traceback
                     raise exc.with_traceback(exc.__traceback__) from exc.__cause__
             # this should never be reached, but just in case
             exc = self._workers.exception()
+            assert exc is not None
             # re-raise with clean traceback
             raise exc.with_traceback(exc.__traceback__) from exc.__cause__
 
     @cached_property_unsafe
-    def _workers(self) -> "Task[NoReturn]":
+    def _workers(self) -> _WorkerTask:
         """Creates and manages the worker tasks for the queue."""
         log_debug("starting worker task for %s", self)
         name = str(self.name)
@@ -440,11 +450,12 @@ class ProcessingQueue(asyncio.Queue[tuple[P, "Future[V]"]], Generic[P, V]):
             name=f"{name} worker main Task",
             log_destroy_pending=False,
         )
-        task._workers = workers
-        return task
+        worker_task = cast(_WorkerTask, task)
+        worker_task._workers = workers
+        return worker_task
 
     @log_broken
-    async def _worker_coro(self) -> NoReturn:
+    async def _worker_coro(self) -> None:
         """
         The coroutine executed by worker tasks to process the queue.
         """
@@ -559,7 +570,7 @@ class _PriorityQueueMixin(Generic[T]):
         :class:`~asyncio.PriorityQueue`
     """
 
-    def _init(self, maxsize):
+    def _init(self, maxsize: int) -> None:
         """
         Initializes the priority queue.
 
@@ -588,7 +599,7 @@ class _PriorityQueueMixin(Generic[T]):
         return heappop(self._queue)
 
 
-class PriorityProcessingQueue(_PriorityQueueMixin[T], ProcessingQueue[T, V]):
+class PriorityProcessingQueue(_PriorityQueueMixin[T], ProcessingQueue[P, V]):
     """
     A priority-based processing queue where tasks are processed based on priority.
 
@@ -607,7 +618,7 @@ class PriorityProcessingQueue(_PriorityQueueMixin[T], ProcessingQueue[T, V]):
         :class:`~ProcessingQueue`
     """
 
-    async def put(self, priority: Any, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":
+    async def put(self, priority: Any, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":  # type: ignore[override]  # The queue accepts function arguments and returns a result future.
         # sourcery skip: use-contextlib-suppress
         """
         Asynchronously adds a task with priority to the queue.
@@ -646,7 +657,7 @@ class PriorityProcessingQueue(_PriorityQueueMixin[T], ProcessingQueue[T, V]):
 
         return self.put_nowait(priority, *args, **kwargs)
 
-    def put_nowait(self, priority: Any, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":
+    def put_nowait(self, priority: Any, *args: P.args, **kwargs: P.kwargs) -> "Future[V]":  # type: ignore[override]  # The queue accepts function arguments and returns a result future.
         """
         Immediately adds a task with priority to the queue without waiting.
 
@@ -664,7 +675,7 @@ class PriorityProcessingQueue(_PriorityQueueMixin[T], ProcessingQueue[T, V]):
         """
         self._ensure_workers()
         fut: Future[V] = Future(loop=self._workers._loop)
-        asyncio.Queue.put_nowait(self, (priority, args, kwargs, fut))
+        _put_nowait(self, (priority, args, kwargs, fut))
         return fut
 
     def _get(self, heappop=heappop):
@@ -749,7 +760,7 @@ class VariablePriorityQueue(_VariablePriorityQueueMixin[T], asyncio.PriorityQueu
     """
 
 
-class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Concatenate[T, P], V]):
+class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[P, V]):
     """
     A processing queue that will execute jobs with the most waiters first, supporting dynamic priorities.
 
@@ -771,14 +782,14 @@ class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Conca
     _no_futs = False
     """Whether smart futures are used."""
 
-    _futs: "WeakValueDictionary[_SmartKey[T], SmartFuture[T]]"
+    _futs: "WeakValueDictionary[_SmartKey, SmartFuture[V]]"
     """
     Weak reference dictionary for managing smart futures.
     """
 
     def __init__(
         self,
-        func: Callable[Concatenate[T, P], Awaitable[V]],
+        func: Callable[P, Awaitable[V]],
         num_workers: int,
         *,
         name: str = "",
@@ -797,14 +808,14 @@ class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Conca
             >>> queue = SmartProcessingQueue(func=my_task_func, num_workers=3, name='smart_queue')
         """
         if not name:
-            unwrapped = func
+            unwrapped: Any = func
             while callable(getattr(unwrapped, "__wrapped__", None)):
                 unwrapped = unwrapped.__wrapped__
             name = f"{unwrapped.__module__}.{unwrapped.__qualname__}"
-        ProcessingQueue.__init__(self, func, num_workers, return_data=True, name=name, loop=loop)
+        super().__init__(func, num_workers, return_data=True, name=name, loop=loop)
         self._futs = WeakValueDictionary()
 
-    async def put(self, *args: P.args, **kwargs: P.kwargs) -> SmartFuture[V]:
+    async def put(self, *args: P.args, **kwargs: P.kwargs) -> SmartFuture[V]:  # type: ignore[override]  # Accept the worker signature instead of a queue item.
         # sourcery skip: use-contextlib-suppress
         """
         Asynchronously adds a task with smart future handling to the queue.
@@ -841,7 +852,7 @@ class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Conca
                 raise
         return self.put_nowait(*args, **kwargs)
 
-    def put_nowait(self, *args: P.args, **kwargs: P.kwargs) -> SmartFuture[V]:
+    def put_nowait(self, *args: P.args, **kwargs: P.kwargs) -> SmartFuture[V]:  # type: ignore[override]  # Accept the worker signature instead of a queue item.
         """
         Immediately adds a task with smart future handling to the queue without waiting.
 
@@ -862,11 +873,11 @@ class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Conca
         if fut is None:
             fut = SmartFuture(queue=self, key=key, loop=self._loop)
             self._futs[key] = fut
-            Queue.put_nowait(self, (_SmartFutureRef(fut), args, kwargs))
+            _put_nowait(self, (_SmartFutureRef(fut), args, kwargs))
         elif fut.done():
             # no need to shield it from cancellation if its already done
             return fut
-        return shield(fut)
+        return cast(SmartFuture[V], shield(fut))
 
     def _get(self):
         """
@@ -882,7 +893,7 @@ class SmartProcessingQueue(_VariablePriorityQueueMixin[T], ProcessingQueue[Conca
         fut, args, kwargs = _VariablePriorityQueueMixin._get(self)
         return args, kwargs, fut()
 
-    async def _worker_coro(self) -> NoReturn:
+    async def _worker_coro(self) -> None:
         """
         Worker coroutine responsible for processing tasks in the queue.
 
@@ -965,7 +976,7 @@ def _log_invalid_state_err(
     )
 
 
-def _check_loop_is_closed(queue: Queue, e: Exception) -> bool:
+def _check_loop_is_closed(queue: ProcessingQueue, e: Exception) -> bool:
     if "Event loop is closed" not in str(e):
         return False
     if queue._unfinished_tasks:

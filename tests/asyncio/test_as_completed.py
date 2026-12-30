@@ -136,7 +136,7 @@ async def test_return_exceptions_preserves_cancelled_child_and_other_results(map
 @pytest.mark.asyncio_cooperative
 @pytest.mark.parametrize("mapping", [False, True])
 async def test_exception_wrapper_propagates_its_own_cancellation(mapping):
-    from a_sync.asyncio.as_completed import _exc_wrap, __mapping_wrap
+    from a_sync.asyncio.as_completed import __mapping_wrap, _exc_wrap
 
     child = asyncio.get_running_loop().create_future()
     wrapped = __mapping_wrap("key", child, return_exceptions=True) if mapping else _exc_wrap(child)
