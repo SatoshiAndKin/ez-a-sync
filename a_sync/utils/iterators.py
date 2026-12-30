@@ -14,7 +14,8 @@ from types import TracebackType
 from typing import Final, TypeVar, cast, final, overload
 
 from a_sync._typing import T
-from a_sync.asyncio import create_task, igather
+from a_sync.asyncio.create_task import create_task
+from a_sync.asyncio.igather import igather
 from a_sync.debugging import stuck_coro_debugger
 from a_sync.primitives.queue import Queue
 
@@ -111,8 +112,6 @@ T9 = TypeVar("T9")
 
 
 @overload
-def as_yielded(*iterators: AsyncIterator[T]) -> AsyncIterator[T]: ...
-@overload
 def as_yielded(
     iterator0: AsyncIterator[T0],
     iterator1: AsyncIterator[T1],
@@ -124,6 +123,7 @@ def as_yielded(
     iterator7: AsyncIterator[T7],
     iterator8: AsyncIterator[T8],
     iterator9: AsyncIterator[T9],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4 | T5 | T6 | T7 | T8 | T9]: ...
 @overload
 def as_yielded(
@@ -136,6 +136,7 @@ def as_yielded(
     iterator6: AsyncIterator[T6],
     iterator7: AsyncIterator[T7],
     iterator8: AsyncIterator[T8],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4 | T5 | T6 | T7 | T8]: ...
 @overload
 def as_yielded(
@@ -147,6 +148,7 @@ def as_yielded(
     iterator5: AsyncIterator[T5],
     iterator6: AsyncIterator[T6],
     iterator7: AsyncIterator[T7],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4 | T5 | T6 | T7]: ...
 @overload
 def as_yielded(
@@ -157,6 +159,7 @@ def as_yielded(
     iterator4: AsyncIterator[T4],
     iterator5: AsyncIterator[T5],
     iterator6: AsyncIterator[T6],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4 | T5 | T6]: ...
 @overload
 def as_yielded(
@@ -166,6 +169,7 @@ def as_yielded(
     iterator3: AsyncIterator[T3],
     iterator4: AsyncIterator[T4],
     iterator5: AsyncIterator[T5],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4 | T5]: ...
 @overload
 def as_yielded(
@@ -174,6 +178,7 @@ def as_yielded(
     iterator2: AsyncIterator[T2],
     iterator3: AsyncIterator[T3],
     iterator4: AsyncIterator[T4],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3 | T4]: ...
 @overload
 def as_yielded(
@@ -181,26 +186,31 @@ def as_yielded(
     iterator1: AsyncIterator[T1],
     iterator2: AsyncIterator[T2],
     iterator3: AsyncIterator[T3],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2 | T3]: ...
 @overload
 def as_yielded(
     iterator0: AsyncIterator[T0],
     iterator1: AsyncIterator[T1],
     iterator2: AsyncIterator[T2],
+    /,
 ) -> AsyncIterator[T0 | T1 | T2]: ...
 @overload
 def as_yielded(
-    iterator0: AsyncIterator[T0], iterator1: AsyncIterator[T1]
+    iterator0: AsyncIterator[T0], iterator1: AsyncIterator[T1], /
 ) -> AsyncIterator[T0 | T1]: ...
 @overload
 def as_yielded(
     iterator0: AsyncIterator[T0],
     iterator1: AsyncIterator[T1],
     iterator2: AsyncIterator[T2],
+    /,
     *iterators: AsyncIterator[T],
 ) -> AsyncIterator[T0 | T1 | T2 | T]: ...
+@overload
+def as_yielded(*iterators: AsyncIterator[T]) -> AsyncIterator[T]: ...
 @stuck_coro_debugger
-async def as_yielded(*iterators: AsyncIterator[T]) -> AsyncIterator[T]:  # type: ignore [misc]
+async def as_yielded(*iterators: AsyncIterator[T]) -> AsyncIterator[T]:
     """
     Merges multiple async iterators into a single async iterator that yields items as they become available from any of the source iterators.
 
@@ -284,16 +294,16 @@ class _Done:
         exc (Optional[Exception]): An optional exception to be associated with the completion.
     """
 
-    def __init__(self, exc: Exception | None = None) -> None:
+    def __init__(self, exc: BaseException | None = None) -> None:
         self._exc: Final = exc
 
     def __repr__(self) -> str:
         return f"{self.__class__.__module__}.{self.__class__.__qualname__}(exc={self._exc!r})"
 
     @property
-    def _tb(self) -> TracebackType:
+    def _tb(self) -> TracebackType | None:
         """Returns the traceback associated with the exception, if any."""
-        return cast(Exception, self._exc).__traceback__
+        return cast(BaseException, self._exc).__traceback__
 
 
 __all__ = ["as_yielded", "exhaust_iterator", "exhaust_iterators"]

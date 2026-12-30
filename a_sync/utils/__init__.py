@@ -4,7 +4,8 @@ iterators and implementing asynchronous versions of the built-in any and all fun
 """
 
 from asyncio import as_completed, ensure_future
-from typing import TYPE_CHECKING, Any, Final, final
+from collections.abc import Awaitable
+from typing import TYPE_CHECKING, Any, Final, cast, final
 
 from a_sync.utils.iterators import as_yielded, exhaust_iterator, exhaust_iterators
 
@@ -53,7 +54,7 @@ async def any(*awaitables: "_FutureLike[SupportsBool]") -> bool:
     Note:
         This function will stop iterating as soon as it encounters a truthy value.
     """
-    futs = list(map(ensure_future, awaitables))
+    futs = [ensure_future(cast("Awaitable[SupportsBool]", aw)) for aw in awaitables]
     for fut in as_completed(futs):
         try:
             result = await fut
@@ -96,7 +97,7 @@ async def all(*awaitables: "_FutureLike[SupportsBool]") -> bool:
         >>> result
         False
     """
-    futs = list(map(ensure_future, awaitables))
+    futs = [ensure_future(cast("Awaitable[SupportsBool]", aw)) for aw in awaitables]
     for fut in as_completed(futs):
         try:
             result = await fut

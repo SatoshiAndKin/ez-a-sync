@@ -27,9 +27,10 @@ Those objects will work for most use cases. If you need to do some iteration, th
 There's this cool future class that doesn't interact with the rest of the lib but, depending on your needs, might be even better. WIP:
 
 .. module:: a_sync.future
-   .. autodecorator:: a_sync.future.future
 
-   .. autoclass:: a_sync.future.ASyncFuture
+.. autodecorator:: a_sync.future.future
+
+.. autoclass:: a_sync.future.ASyncFuture
 
 
 Everything else in ez-a-sync can be found by navigating the tree below. Enjoy!

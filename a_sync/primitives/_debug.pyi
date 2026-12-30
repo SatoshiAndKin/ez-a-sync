@@ -24,7 +24,9 @@ class _DebugDaemonMixin(_LoopBoundMixin):
         :class:`_LoggerMixin` for logging capabilities.
     """
 
-    async def _debug_daemon(self, fut: Future, fn, *args, **kwargs) -> None:
+    def _ensure_debug_daemon(self, *args, **kwargs) -> None: ...
+    def _start_debug_daemon(self, *args, **kwargs) -> Future[None]: ...
+    async def _debug_daemon(self, *args, **kwargs) -> None:
         """
         Abstract method to define the debug daemon's behavior.
 
