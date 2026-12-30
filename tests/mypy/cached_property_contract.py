@@ -1,6 +1,6 @@
 """Static contract for the runtime cached-property descriptor."""
 
-from typing import assert_type
+from typing_extensions import assert_type
 
 import a_sync
 from a_sync import cached_property
