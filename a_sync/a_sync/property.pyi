@@ -218,6 +218,12 @@ class ASyncCachedPropertyDescriptor(
             **modifiers: Additional modifier arguments.
         """
 
+    def __set__(self, instance: I, value: Any) -> None:
+        """Store a caller-provided value, as the runtime cached descriptor permits."""
+
+    def __delete__(self, instance: I) -> None: ...
+    def get_cache_value(self, instance: I) -> T: ...
+    def set_cache_value(self, instance: I, value: T) -> None: ...
     def get_lock(self, instance: I) -> Task[T]:
         """Retrieves the lock for the property.
 
@@ -284,6 +290,10 @@ ASyncCachedPropertyDecoratorAsyncDefault = Callable[
 def a_sync_cached_property(
     func: Literal[None] = None, **modifiers: Unpack[ModifierKwargs]
 ) -> ASyncCachedPropertyDecorator[I, T]: ...
+@overload
+def a_sync_cached_property(
+    func: AsyncGetterFunction[I, T],
+) -> ASyncCachedPropertyDescriptor[I, T]: ...
 @overload
 def a_sync_cached_property(
     func: AnyGetterFunction[I, T], **modifiers: Unpack[ModifierKwargs]

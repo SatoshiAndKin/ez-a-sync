@@ -272,7 +272,30 @@ def test_metaclass_wraps_sync_methods_and_descriptors(tmp_path: Path) -> None:
         "ASyncPropertyDescriptor[",
         "ASyncCachedPropertyDescriptor[",
     )
-    assert _reveal_types(output)['"typing.Awaitable[int?]"'] == 2
+    assert _reveal_types(output)['"typing.Awaitable[int]"'] == 2
+    assert "error:" not in output
+
+
+def test_metaclass_preserves_method_and_cached_property_body_checks(tmp_path: Path) -> None:
+    output = _run_mypy(
+        tmp_path,
+        """
+        from a_sync.a_sync._meta import ASyncMeta
+        from a_sync.a_sync.property import a_sync_cached_property
+
+        class Thing(metaclass=ASyncMeta):
+            def compute(self, value: int) -> int:
+                return "incorrect method result"
+
+            @a_sync_cached_property
+            async def cached(self) -> int:
+                return "incorrect property result"
+
+        reveal_type(Thing().cached)
+        """,
+    )
+    assert output.count("[return-value]") == 2, output
+    assert _reveal_types(output) == Counter(['"typing.Awaitable[int]"'])
 
 
 def test_async_generator_descriptor_typing(tmp_path: Path) -> None:

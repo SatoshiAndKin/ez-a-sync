@@ -282,8 +282,29 @@ def _class_instance_type(ctx: ClassDefContext) -> Instance | None:
 
 
 def _set_attr_type(ctx: ClassDefContext, name: str, typ: Instance) -> None:
-    add_attribute_to_class(ctx.api, ctx.cls, name, typ, overwrite_existing=True)
+    existing = ctx.cls.info.names.get(name)
+    # Keep the original function in the symbol table so mypy analyzes its body
+    # and signature. On later passes, replace only our generated descriptor.
+    add_attribute_to_class(
+        ctx.api,
+        ctx.cls,
+        name,
+        typ,
+        overwrite_existing=existing is not None and existing.plugin_generated,
+    )
     ctx.api.add_plugin_dependency(f"{ctx.cls.info.fullname}.{name}")
+
+
+def _analyzed_callable_from_node(
+    ctx: ClassDefContext, node: FuncDef | Decorator | OverloadedFuncDef
+) -> CallableType | None:
+    callable_type = _callable_from_node(node)
+    if callable_type is None:
+        return None
+    # Class hooks run before the separate method-analysis pass. Resolve the
+    # signature before storing its argument and result types in a descriptor.
+    analyzed = ctx.api.anal_type(callable_type)
+    return analyzed if isinstance(analyzed, CallableType) else None
 
 
 def _add_hidden_method(
@@ -405,7 +426,7 @@ def _wrap_async_class(ctx: ClassDefContext) -> None:
                 prop_info = _property_info_from_decorators(stmt.decorators)
             if prop_info:
                 kind, default = prop_info
-                callable_type = _callable_from_node(stmt)
+                callable_type = _analyzed_callable_from_node(ctx, stmt)
                 if callable_type is None:
                     if not ctx.api.final_iteration:
                         needs_defer = True
@@ -422,7 +443,7 @@ def _wrap_async_class(ctx: ClassDefContext) -> None:
             if isinstance(stmt, Decorator) and _has_builtin_property(stmt.decorators):
                 continue
 
-            callable_type = _callable_from_node(stmt)
+            callable_type = _analyzed_callable_from_node(ctx, stmt)
             if callable_type is None:
                 if not ctx.api.final_iteration:
                     needs_defer = True

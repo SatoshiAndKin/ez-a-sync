@@ -430,7 +430,7 @@ ProcessPoolExecutor = AsyncProcessPoolExecutor
 # Pruning thread pool
 
 
-def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # NOTE: NEW 'timeout'
+def _worker(executor_reference, work_queue, initializer, initargs, timeout, context=None):
     """
     Worker function for the PruningThreadPoolExecutor.
 
@@ -440,13 +440,17 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
         initializer: The initializer function.
         initargs: Arguments for the initializer.
         timeout: Timeout duration for pruning inactive threads.
+        context: The standard-library worker context on Python 3.14 and later.
 
     See Also:
         - :class:`PruningThreadPoolExecutor` for more details on thread pruning.
     """
-    if initializer is not None:
+    if context is not None or initializer is not None:
         try:
-            initializer(*initargs)
+            if context is not None:
+                context.initialize()
+            else:
+                initializer(*initargs)
         except BaseException:
             _base.LOGGER.critical("Exception in initializer:", exc_info=True)
             executor = executor_reference()
@@ -475,7 +479,10 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
                 continue
 
             if work_item is not None:
-                work_item.run()
+                if context is None:
+                    work_item.run()
+                else:
+                    work_item.run(context)
                 # Delete references to object. See issue16284
                 del work_item
 
@@ -501,6 +508,9 @@ def _worker(executor_reference, work_queue, initializer, initargs, timeout):  # 
             del executor
     except BaseException:
         _base.LOGGER.critical("Exception in worker", exc_info=True)
+    finally:
+        if context is not None:
+            context.finalize()
 
 
 class PruningThreadPoolExecutor(AsyncThreadPoolExecutor):
@@ -578,15 +588,18 @@ class PruningThreadPoolExecutor(AsyncThreadPoolExecutor):
             num_threads = len(self._threads)
             if num_threads < self._max_workers:
                 thread_name = "%s_%d" % (self._thread_name_prefix or self, num_threads)
+                make_context = getattr(self, "_create_worker_context", None)
+                context = make_context() if make_context is not None else None
                 t = threading.Thread(
                     name=thread_name,
                     target=_worker,
                     args=(
                         weakref.ref(self, weakref_cb),
                         self._work_queue,
-                        self._initializer,
-                        self._initargs,
+                        self._initializer if context is None else None,
+                        self._initargs if context is None else (),
                         self._timeout,
+                        context,
                     ),
                 )
                 t.daemon = True
@@ -602,6 +615,9 @@ def _copy_future_state(cf_fut: concurrent.futures.Future, fut: asyncio.Future):
     """
     # check this again in case it was cancelled since the last check
     if _fut_is_cancelled(fut):
+        return
+    if cf_fut.cancelled():
+        fut.cancel()
         return
     exception = _get_cf_fut_exception(cf_fut)
     if exception is None:

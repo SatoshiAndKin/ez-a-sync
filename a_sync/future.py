@@ -33,7 +33,7 @@ TODO include comparisons between the 'new way' with this future class and the 'o
 
 import concurrent.futures
 import sys
-from asyncio import Future, Task, get_event_loop
+from asyncio import Future, Task
 from collections.abc import Awaitable, Callable, Generator
 from decimal import Decimal
 from functools import partial, wraps
@@ -44,6 +44,7 @@ from typing import Any, Concatenate, Generic, Union, cast, final
 from typing_extensions import Self, Unpack
 
 from a_sync._typing import AnyFn, I, MaybeAwaitable, ModifierKwargs, Numeric, P, T
+from a_sync.a_sync._helpers import get_event_loop
 from a_sync.asyncio.create_task import create_task
 from a_sync.asyncio.igather import igather
 
@@ -146,7 +147,7 @@ def _materialize(meta: "ASyncFuture[T]") -> T:
         return get_event_loop().run_until_complete(meta)
     except RuntimeError as e:
         raise RuntimeError(
-            f"{meta} result is not set and the event loop is running, you will need to await it first"
+            f"{meta!r} result is not set and the event loop is running, you will need to await it first"
         ) from e
 
 
